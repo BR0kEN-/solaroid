@@ -14,8 +14,10 @@ import {
   LayoutDashboard,
   List,
   LogOut,
+  PanelsTopLeft,
   RefreshCw,
   RotateCcw,
+  Search,
   Settings2,
   X,
 } from "lucide-react";
@@ -236,6 +238,9 @@ const i18n = {
     updated: "Updated",
     overview: "Overview",
     settings: "Settings",
+    switchPlant: "Switch plant",
+    searchPlants: "Search plants",
+    noPlantsFound: "No plants found",
     language: "Language",
     energy: "Energy",
     finance: "Finance",
@@ -567,6 +572,9 @@ const i18n = {
     updated: "Оновлено",
     overview: "Огляд",
     settings: "Налаштування",
+    switchPlant: "Змінити станцію",
+    searchPlants: "Пошук станцій",
+    noPlantsFound: "Станцій не знайдено",
     language: "Мова",
     energy: "Енергія",
     finance: "Фінанси",
@@ -2038,11 +2046,17 @@ function App({
   initialData,
   onLangChange,
   onSignOut,
+  portalPlants = [],
+  selectedPortalPlantId,
+  onPortalPlantSelect,
 }: {
   readonly initialLang?: Lang;
   readonly initialData?: LoadedData;
   readonly onLangChange?: (lang: Lang) => void;
   readonly onSignOut?: () => void;
+  readonly portalPlants?: readonly PortalPlant[];
+  readonly selectedPortalPlantId?: string;
+  readonly onPortalPlantSelect?: (plantId: string) => Promise<void>;
 }) {
   const dataState = useDashboardData(initialData);
   const [viewMode, setViewMode] = useState<ViewMode>("monthly");
@@ -2050,6 +2064,8 @@ function App({
   const [mountedViewModes, setMountedViewModes] = useState<ReadonlySet<ViewMode>>(() => new Set(["monthly"]));
   const [isMobileSettingsOpen, setMobileSettingsOpen] = useState(false);
   const mobileSettingsButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [isPortalPlantSelectorOpen, setPortalPlantSelectorOpen] = useState(false);
+  const portalPlantSelectorButtonRef = useRef<HTMLButtonElement | null>(null);
   const [range, setRange] = useState<RangeKey>("all");
   const [rangeFromMonth, setRangeFromMonth] = useState("");
   const [rangeToMonth, setRangeToMonth] = useState("");
@@ -2187,6 +2203,15 @@ function App({
   const closeMobileSettings = React.useCallback(() => {
     setMobileSettingsOpen(false);
     window.requestAnimationFrame(() => mobileSettingsButtonRef.current?.focus());
+  }, []);
+  const canSelectPortalPlant = portalPlants.length > 1 && Boolean(onPortalPlantSelect);
+  const openPortalPlantSelector = (event: React.MouseEvent<HTMLButtonElement>) => {
+    portalPlantSelectorButtonRef.current = event.currentTarget;
+    setPortalPlantSelectorOpen(true);
+  };
+  const closePortalPlantSelector = React.useCallback(() => {
+    setPortalPlantSelectorOpen(false);
+    window.requestAnimationFrame(() => portalPlantSelectorButtonRef.current?.focus());
   }, []);
   const monthOptions = useMemo(
     () => dataState.rows.map((row) => [monthKey(row.date), formatMonthYear(row.date, lang)] as const),
@@ -3390,6 +3415,9 @@ function App({
           refresh={handleRefresh}
           isLoading={showPlaceholders}
           onSignOut={onSignOut}
+          showPlantSelector={canSelectPortalPlant}
+          isPlantSelectorOpen={isPortalPlantSelectorOpen}
+          onPlantSelectorOpen={openPortalPlantSelector}
         />
 
         {viewMode !== "comparison" ? (
@@ -3963,6 +3991,16 @@ function App({
             onClose={closeMobileSettings}
           />
         ) : null}
+        {isPortalPlantSelectorOpen && onPortalPlantSelect && selectedPortalPlantId ? (
+          <PortalPlantSelectorDropdown
+            plants={portalPlants}
+            selectedPlantId={selectedPortalPlantId}
+            anchor={portalPlantSelectorButtonRef.current}
+            t={t}
+            onSelect={onPortalPlantSelect}
+            onClose={closePortalPlantSelector}
+          />
+        ) : null}
         <footer className="dash-footer">
           <span>
             {showPlaceholders ? (
@@ -3983,6 +4021,9 @@ function App({
           onSettings={() => setMobileSettingsOpen(true)}
           onRefresh={handleRefresh}
           onSignOut={onSignOut}
+          showPlantSelector={canSelectPortalPlant}
+          isPlantSelectorOpen={isPortalPlantSelectorOpen}
+          onPlantSelectorOpen={openPortalPlantSelector}
         />
       </section>
     </main>
@@ -4187,6 +4228,30 @@ function PortalRoot() {
     setUser(undefined);
   };
 
+  const selectPortalPlant = async (plantId: string) => {
+    if (!session || plantId === selectedPlantId || !plants.some((plant) => plant.id === plantId)) return;
+
+    const previousPlantId = selectedPlantId;
+    clearToast();
+
+    try {
+      const nextDashboardData = await preloadPortalDashboard(apiUrl, plantId, session.access_token);
+      setDashboardData(nextDashboardData);
+      setSelectedPlantId(plantId);
+    } catch (selectionError) {
+      if (previousPlantId) {
+        configureDashboardAccess({
+          apiUrl,
+          plantId: previousPlantId,
+          token: session.access_token,
+          tokenKind: "auth",
+        });
+      }
+      setError(portalErrorMessage(selectionError));
+      throw selectionError;
+    }
+  };
+
   const shell = (content: React.ReactNode) => (
     <div className="portal-shell">
       <PortalToast error={error} info={info} onClose={clearToast} />
@@ -4282,6 +4347,9 @@ function PortalRoot() {
         initialData={dashboardData}
         onLangChange={setLang}
         onSignOut={() => void signOut()}
+        portalPlants={plants}
+        selectedPortalPlantId={selectedPlant.id}
+        onPortalPlantSelect={selectPortalPlant}
       />
     </div>,
   );
@@ -4339,6 +4407,9 @@ interface DashboardToolbarProps {
   readonly isLoading: boolean;
   readonly onSignOut?: () => void;
   readonly showSignOut?: boolean;
+  readonly showPlantSelector?: boolean;
+  readonly isPlantSelectorOpen?: boolean;
+  readonly onPlantSelectorOpen?: (event: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
 function DashboardToolbar({
@@ -4370,6 +4441,9 @@ function DashboardToolbar({
   isLoading,
   onSignOut,
   showSignOut = false,
+  showPlantSelector = false,
+  isPlantSelectorOpen = false,
+  onPlantSelectorOpen,
 }: DashboardToolbarProps) {
   const [isRangePickerOpen, setRangePickerOpen] = useState(false);
   const [isDailyRangePickerOpen, setDailyRangePickerOpen] = useState(false);
@@ -4649,6 +4723,20 @@ function DashboardToolbar({
             >
               <RefreshCw size={18} />
             </button>
+            {showPlantSelector ? (
+              <button
+                type="button"
+                className="portal-plant-selector-button"
+                onClick={onPlantSelectorOpen}
+                disabled={isLoading || !onPlantSelectorOpen}
+                aria-label={t.switchPlant}
+                aria-expanded={isPlantSelectorOpen}
+                aria-haspopup="listbox"
+                title={t.switchPlant}
+              >
+                <PanelsTopLeft size={18} />
+              </button>
+            ) : null}
             {onSignOut || showSignOut ? (
               <button
                 type="button"
@@ -4680,6 +4768,9 @@ interface MobileBottomNavigationProps {
   readonly onRefresh: () => void;
   readonly onSignOut?: () => void;
   readonly showSignOut?: boolean;
+  readonly showPlantSelector?: boolean;
+  readonly isPlantSelectorOpen?: boolean;
+  readonly onPlantSelectorOpen?: (event: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
 function MobileBottomNavigation({
@@ -4694,14 +4785,30 @@ function MobileBottomNavigation({
   onRefresh,
   onSignOut,
   showSignOut = false,
+  showPlantSelector = false,
+  isPlantSelectorOpen = false,
+  onPlantSelectorOpen,
 }: MobileBottomNavigationProps) {
   const isOverview = viewMode !== "comparison";
 
   return (
-    <nav className="mobile-bottom-nav" aria-label="Navigation">
+    <nav className={`mobile-bottom-nav${showPlantSelector ? " has-plant-selector" : ""}`} aria-label="Navigation">
       {onSignOut || showSignOut ? (
         <button type="button" onClick={onSignOut} disabled={isLoading || !onSignOut} aria-label={t.signOut} title={t.signOut}>
           <LogOut size={21} />
+        </button>
+      ) : null}
+      {showPlantSelector ? (
+        <button
+          type="button"
+          onClick={onPlantSelectorOpen}
+          disabled={isLoading || !onPlantSelectorOpen}
+          aria-label={t.switchPlant}
+          aria-expanded={isPlantSelectorOpen}
+          aria-haspopup="listbox"
+          title={t.switchPlant}
+        >
+          <PanelsTopLeft size={21} />
         </button>
       ) : null}
       <button
@@ -4819,6 +4926,228 @@ function MobileSettingsSheet({
   );
 }
 
+interface PortalPlantSelectorDropdownProps {
+  readonly plants: readonly PortalPlant[];
+  readonly selectedPlantId: string;
+  readonly anchor: HTMLButtonElement | null;
+  readonly t: Record<string, string>;
+  readonly onSelect: (plantId: string) => Promise<void>;
+  readonly onClose: () => void;
+}
+
+interface PortalPlantSelectorPosition {
+  readonly top?: number;
+  readonly bottom?: number;
+  readonly left: number;
+  readonly width: number;
+}
+
+function PortalPlantSelectorDropdown({
+  plants,
+  selectedPlantId,
+  anchor,
+  t,
+  onSelect,
+  onClose,
+}: PortalPlantSelectorDropdownProps) {
+  const [pendingPlantId, setPendingPlantId] = useState("");
+  const [query, setQuery] = useState("");
+  const [activePlantId, setActivePlantId] = useState(selectedPlantId);
+  const [position, setPosition] = useState<PortalPlantSelectorPosition>();
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const didFocusSearchRef = useRef(false);
+  const filteredPlants = useMemo(() => {
+    const normalizedQuery = query.trim().toLocaleLowerCase();
+    if (!normalizedQuery) return plants;
+    return plants.filter((plant) => plant.id.toLocaleLowerCase().includes(normalizedQuery));
+  }, [plants, query]);
+
+  React.useLayoutEffect(() => {
+    if (!anchor) return undefined;
+
+    const updatePosition = () => {
+      const rect = anchor.getBoundingClientRect();
+      const viewportWidth = document.documentElement.clientWidth;
+      const viewportHeight = window.innerHeight;
+      const container = anchor.closest<HTMLElement>(".content");
+      const containerRect = container?.getBoundingClientRect();
+      const containerStyle = container ? window.getComputedStyle(container) : undefined;
+      const containerPaddingLeft = Number.parseFloat(containerStyle?.paddingLeft ?? "0") || 0;
+      const containerPaddingRight = Number.parseFloat(containerStyle?.paddingRight ?? "0") || 0;
+      const boundaryLeft = Math.max(8, (containerRect?.left ?? 8) + containerPaddingLeft);
+      const boundaryRight = Math.min(
+        viewportWidth - 8,
+        (containerRect?.right ?? viewportWidth - 8) - containerPaddingRight,
+      );
+      const width = Math.min(320, boundaryRight - boundaryLeft);
+      const centeredLeft = rect.left + rect.width / 2 - width / 2;
+      const left = Math.min(Math.max(boundaryLeft, centeredLeft), boundaryRight - width);
+      const spaceBelow = viewportHeight - rect.bottom;
+      const openAbove = spaceBelow < 260 && rect.top > spaceBelow;
+
+      setPosition(openAbove
+        ? { bottom: viewportHeight - rect.top + 8, left, width }
+        : { top: rect.bottom + 8, left, width });
+    };
+
+    updatePosition();
+    const observer = new ResizeObserver(updatePosition);
+    observer.observe(anchor);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [anchor]);
+
+  React.useLayoutEffect(() => {
+    if (!position || didFocusSearchRef.current) return;
+    didFocusSearchRef.current = true;
+    searchRef.current?.focus({ preventScroll: true });
+  }, [position]);
+
+  useEffect(() => {
+    if (filteredPlants.some((plant) => plant.id === activePlantId)) return;
+    setActivePlantId(filteredPlants[0]?.id ?? "");
+  }, [activePlantId, filteredPlants]);
+
+  useEffect(() => {
+    if (!activePlantId) return;
+    document.getElementById(`portal-plant-option-${activePlantId}`)?.scrollIntoView({ block: "nearest" });
+  }, [activePlantId]);
+
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !pendingPlantId) onClose();
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [onClose, pendingPlantId]);
+
+  const selectPlant = async (plantId: string) => {
+    if (plantId === selectedPlantId) {
+      onClose();
+      return;
+    }
+
+    setPendingPlantId(plantId);
+    try {
+      await onSelect(plantId);
+      onClose();
+    } catch {
+      setPendingPlantId("");
+    }
+  };
+
+  const focusPlantOption = (plantId: string) => {
+    setActivePlantId(plantId);
+    window.requestAnimationFrame(() => document.getElementById(`portal-plant-option-${plantId}`)?.focus());
+  };
+
+  const moveActivePlant = (position: "first" | "last" | "next" | "previous", currentPlantId = activePlantId) => {
+    if (!filteredPlants.length) return;
+    if (position === "first" || position === "last") {
+      focusPlantOption(filteredPlants[position === "first" ? 0 : filteredPlants.length - 1].id);
+      return;
+    }
+
+    const activeIndex = filteredPlants.findIndex((plant) => plant.id === currentPlantId);
+    const offset = position === "next" ? 1 : -1;
+    const nextIndex = activeIndex < 0
+      ? position === "next" ? 0 : filteredPlants.length - 1
+      : (activeIndex + offset + filteredPlants.length) % filteredPlants.length;
+    focusPlantOption(filteredPlants[nextIndex].id);
+  };
+
+  const handleKeyboardControl = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (pendingPlantId) return;
+    const target = event.target as HTMLElement;
+    const focusedPlantId = target.dataset.plantId;
+    const isSearchFocused = event.target === searchRef.current;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      if (event.key === "Home" || event.key === "End") {
+        moveActivePlant(event.key === "Home" ? "first" : "last");
+      } else if (isSearchFocused) {
+        moveActivePlant(event.key === "ArrowDown" ? "first" : "last");
+      } else {
+        moveActivePlant(event.key === "ArrowDown" ? "next" : "previous", focusedPlantId);
+      }
+      return;
+    }
+    if (event.key === "Enter" && activePlantId && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void selectPlant(activePlantId);
+    }
+  };
+
+  if (!anchor) return null;
+
+  return createPortal(
+    <div className="portal-plant-selector-backdrop" role="presentation" onMouseDown={() => {
+      if (!pendingPlantId) onClose();
+    }}>
+      <section
+        className="portal-plant-selector-dropdown"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t.switchPlant}
+        style={position ?? { left: 8, width: 320, visibility: "hidden" }}
+        onMouseDown={(event) => event.stopPropagation()}
+        onKeyDown={handleKeyboardControl}
+      >
+        <div className="portal-plant-selector-search">
+          <Search size={16} aria-hidden="true" />
+          <input
+            ref={searchRef}
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t.searchPlants}
+            aria-label={t.searchPlants}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded="true"
+            aria-controls="portal-plant-selector-list"
+            aria-activedescendant={activePlantId ? `portal-plant-option-${activePlantId}` : undefined}
+            disabled={Boolean(pendingPlantId)}
+          />
+        </div>
+        <div id="portal-plant-selector-list" className="portal-plant-selector-list" role="listbox" aria-label={t.switchPlant}>
+          {filteredPlants.map((plant, index) => {
+            const isSelected = plant.id === selectedPlantId;
+            const isPending = plant.id === pendingPlantId;
+            const isActive = plant.id === activePlantId;
+            return (
+              <button
+                key={plant.id}
+                id={`portal-plant-option-${plant.id}`}
+                type="button"
+                className={`${isSelected ? "is-selected" : ""}${isActive ? " is-active" : ""}`.trim()}
+                role="option"
+                aria-selected={isSelected}
+                data-plant-id={plant.id}
+                tabIndex={index === 0 ? 0 : -1}
+                disabled={Boolean(pendingPlantId)}
+                onFocus={() => setActivePlantId(plant.id)}
+                onMouseMove={() => setActivePlantId(plant.id)}
+                onClick={() => void selectPlant(plant.id)}
+              >
+                <span>{plant.id}</span>
+                {isPending ? <RefreshCw className="is-spinning" size={17} aria-hidden="true" /> : isSelected ? <CheckCircle2 size={17} aria-hidden="true" /> : null}
+              </button>
+            );
+          })}
+          {!filteredPlants.length ? <p>{t.noPlantsFound}</p> : null}
+        </div>
+      </section>
+    </div>,
+    document.body,
+  );
+}
+
 interface PortalLoadingProps {
   readonly label: string;
   readonly lang: Lang;
@@ -4844,6 +5173,7 @@ function PortalLoading({ label, lang, setLang }: PortalLoadingProps) {
           isRefreshing
           isLoading
           showSignOut
+          showPlantSelector
         />
         <DashboardToolbar
           variant="mobile"
@@ -4869,6 +5199,7 @@ function PortalLoading({ label, lang, setLang }: PortalLoadingProps) {
           onSettings={disabledAction}
           onRefresh={disabledAction}
           showSignOut
+          showPlantSelector
         />
       </section>
     </main>
