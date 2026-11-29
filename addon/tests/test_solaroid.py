@@ -78,6 +78,30 @@ def test_normalizes_taxes_only() -> None:
     assert payload["thisMonth"]["monetary"]["export"]["taxes"] == [["vat", 18], ["mil", 5]]
 
 
+def test_currency_zero_literals_do_not_read_home_assistant() -> None:
+    reads: list[str] = []
+
+    payload = build_payload(
+        {"today": {"currency": {"uahUsd": 0, "uahEur": 0}}},
+        lambda entity_id: reads.append(entity_id) or 1,
+    )
+
+    assert payload["today"]["currency"] == {"uahUsd": 0, "uahEur": 0}
+    assert reads == []
+
+
+def test_empty_green_tariff_does_not_read_home_assistant() -> None:
+    reads: list[str] = []
+
+    payload = build_payload(
+        {"thisMonth": {"monetary": {"export": {"taxes": []}}}},
+        lambda entity_id: reads.append(entity_id) or 1,
+    )
+
+    assert payload["thisMonth"]["monetary"]["export"] == {"taxes": []}
+    assert reads == []
+
+
 def test_post_payload_succeeds_without_retry(monkeypatch: pytest.MonkeyPatch) -> None:
     calls, sleeps = post_sequence(monkeypatch, [response(200, '{"ok":true}')])
     payload = {"value": 1}

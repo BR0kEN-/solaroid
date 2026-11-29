@@ -1,4 +1,5 @@
 import type { SupabaseClient } from './client.ts'
+import { CurrencyRates } from './currency.ts'
 import { Dam } from './dam.ts'
 import { ForbiddenError } from './errors.ts'
 import { Input } from './schema.ts'
@@ -9,10 +10,15 @@ function exportSplit(value: Input['today']['export']) {
 }
 
 function exportPriceSplit(value: Input['thisMonth']['monetary']['export']) {
+  if (!value) return { day: 0, night: 0 }
   return 'value' in value ? { day: value.value, night: 0 } : value
 }
 
-function getRows(input: Input, token: Solaroid.Supabase.Access.Token) {
+function getRows(
+  input: Input,
+  token: Solaroid.Supabase.Access.Token,
+  currency: Solaroid.Supabase.Currency.Rates,
+) {
   const date = dateUtil.format.ymd()
   const month = dateUtil.getMonthStart(date)
   const todayExport = exportSplit(input.today.export)
@@ -32,8 +38,8 @@ function getRows(input: Input, token: Solaroid.Supabase.Access.Token) {
       consumption_night: input.today.consumption.night,
       losses_day: input.today.losses.day,
       losses_night: input.today.losses.night,
-      uah_usd_rate: input.today.currency.uahUsd,
-      uah_eur_rate: input.today.currency.uahEur,
+      uah_usd_rate: currency.uahUsd,
+      uah_eur_rate: currency.uahEur,
     },
     month: {
       plant_id: token.plant_id,
@@ -55,7 +61,7 @@ function getRows(input: Input, token: Solaroid.Supabase.Access.Token) {
       price_import_night: input.thisMonth.monetary.import.night,
       price_export_day: priceExport.day,
       price_export_night: priceExport.night,
-      export_taxes: input.thisMonth.monetary.export.taxes,
+      export_taxes: input.thisMonth.monetary.export?.taxes ?? [],
     },
     utilityMonth: !input.thisMonth.utility
       ? undefined
@@ -76,7 +82,9 @@ async function write(request: Request, token: Solaroid.Supabase.Access.Token, cl
     throw new ForbiddenError()
   }
 
-  const rows = getRows(Input.parse(await request.json()), token)
+  const input = Input.parse(await request.json())
+  const currency = await new CurrencyRates({ store: client }).resolve(input.today.currency)
+  const rows = getRows(input, token, currency)
 
   await client.upsertPlantRow('days', rows.day)
   await client.upsertPlantRow('months', rows.month)
@@ -100,5 +108,6 @@ async function write(request: Request, token: Solaroid.Supabase.Access.Token, cl
 }
 
 export {
+  getRows,
   write,
 }

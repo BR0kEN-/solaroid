@@ -13,6 +13,7 @@ const EMAIL_ALLOWED_SENDER_DOMAINS = requiredVar('EMAIL_ALLOWED_SENDER_DOMAINS',
 const EMAIL_ALLOWED_SENDER_ADDRESSES = requiredVar('EMAIL_ALLOWED_SENDER_ADDRESSES', true)
 const OPENAI_API_KEY = requiredVar('OPENAI_API_KEY')
 const OPENAI_MODEL = Deno.env.get('OPENAI_MODEL') || 'gpt-5.6-terra'
+const API_URL = requiredVar('API_URL')
 const API_HEADERS = {
   'CF-Access-Client-Id': requiredVar('CF_ACCESS_CLIENT_ID'),
   'CF-Access-Client-Secret': requiredVar('CF_ACCESS_CLIENT_SECRET'),
@@ -39,6 +40,7 @@ export {
   EMAIL_ALLOWED_SENDER_ADDRESSES,
   OPENAI_API_KEY,
   OPENAI_MODEL,
+  API_URL,
   API_HEADERS,
   DAM_API_HEADERS,
   CORS_HEADERS,

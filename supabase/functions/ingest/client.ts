@@ -24,7 +24,11 @@ function toReads(
   )
 }
 
-export class SupabaseClient implements Solaroid.Supabase.Dam.Storage, Solaroid.Supabase.Email.Storage {
+export class SupabaseClient implements
+  Solaroid.Supabase.Currency.Storage,
+  Solaroid.Supabase.Dam.Storage,
+  Solaroid.Supabase.Email.Storage
+{
   protected readonly client
 
   constructor() {
@@ -248,6 +252,26 @@ export class SupabaseClient implements Solaroid.Supabase.Dam.Storage, Solaroid.S
       .upsert(rows, { onConflict: 'date' })
 
     if (error) throw new Error('DAM price upsert failed', { cause: error })
+  }
+
+  async getLatestCurrencyRates(): Promise<Solaroid.Supabase.Currency.Record | undefined> {
+    const { data, error } = await this.client
+      .from('currency_rates')
+      .select('date,updated_at,uah_usd_rate,uah_eur_rate')
+      .order('date', { ascending: false })
+      .limit(1)
+
+    if (error) throw new Error('Currency rate cache lookup failed', { cause: error })
+
+    return data[0]
+  }
+
+  async upsertCurrencyRates(record: Solaroid.Supabase.Currency.UpsertRecord): Promise<void> {
+    const { error } = await this.client
+      .from('currency_rates')
+      .upsert(record, { onConflict: 'date' })
+
+    if (error) throw new Error('Currency rate cache upsert failed', { cause: error })
   }
 
   async getPlant(

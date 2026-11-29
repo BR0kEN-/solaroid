@@ -2,7 +2,7 @@
 url: https://github.com/BR0kEN-/solaroid
 name: Solaroid
 slug: solaroid
-version: 0.1.25
+version: 0.1.26
 description: Push Home Assistant solar telemetry and utility meter readings to Solaroid backend.
 init: false
 arch:
@@ -40,9 +40,7 @@ options:
       losses:
         day: sensor.deye_sun_20k_lp_electricity_losses_today_day
         night: sensor.deye_sun_20k_lp_electricity_losses_today_night
-      currency:
-        uahUsd: sensor.usd_selling_rate_dnipro
-        uahEur: sensor.eur_selling_rate_dnipro
+      currency: {}
     thisMonth:
       production: sensor.deye_sun_20k_lp_electricity_produced
       export:
@@ -62,13 +60,7 @@ options:
           day: input_number.electricity_base_rate
           night: sensor.electricity_night_rate
         export:
-          day: input_number.electricity_export_rate
-          night: input_number.electricity_export_rate
-          taxes:
-            - type: vat
-              value: 18.0
-            - type: mil
-              value: 5.0
+          taxes: []
 schema:
   api: "url"
   token: "password"
@@ -101,8 +93,8 @@ schema:
         day: "str"
         night: "str"
       currency:
-        uahUsd: "str"
-        uahEur: "str"
+        uahUsd: "str?"
+        uahEur: "str?"
     thisMonth:
       production: "str"
       export:
@@ -122,8 +114,8 @@ schema:
           day: "str"
           night: "str"
         export:
-          day: "str"
-          night: "str"
+          day: "str?"
+          night: "str?"
           taxes:
             - type: "list(vat|mil)"
               value: "float(0.1,)"

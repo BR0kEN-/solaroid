@@ -342,7 +342,12 @@ def test_loads_without_top_level_interval_minutes(tmp_path) -> None:
             "intervalMinutes": 60,
         },
         "notifications": {"mobileServices": ["notify.notify_admins"]},
-        "payload": {"thisMonth": {"production": "sensor.production"}},
+        "payload": {
+            "thisMonth": {
+                "production": "sensor.production",
+                "monetary": {"export": {"taxes": []}},
+            },
+        },
     }
     path = tmp_path / "options.json"
     path.write_text(json.dumps(options), encoding="utf-8")
@@ -354,3 +359,5 @@ def test_loads_without_top_level_interval_minutes(tmp_path) -> None:
     assert loaded.dtek.intervalMinutes == 60
     assert loaded.dtek.cloudflare.access.clientId == "client-id"
     assert loaded.dtek.cloudflare.access.clientSecret == "client-secret"
+    assert loaded.payload["today"]["currency"] == {"uahUsd": 0, "uahEur": 0}
+    assert "export" not in loaded.payload["thisMonth"]["monetary"]

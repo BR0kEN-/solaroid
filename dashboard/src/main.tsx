@@ -2634,7 +2634,7 @@ function App({
   }, [dataState.launchDate, dataState.projection, dataState.projectionIssue, dataState.sheetUpdatedAt, monthlyCurrency, monthlySourceRows]);
 
   const commercialEndRecovery = useMemo(() => {
-    if (!payback || dataState.projectionIssue === "invalid-history") return null;
+    if (!payback || !dataState.commercialDate || dataState.projectionIssue === "invalid-history") return null;
     const today = new Date();
     const currentMonthForecast = forecast && sameMonth(forecast.row.date, today)
       ? { date: forecast.row.date, recovery: forecast.roi }

@@ -63,10 +63,11 @@ Migrations live in `supabase/migrations/`.
 
 Canonical tables:
 
-- `plants`: plant ID, launch date, commercial date, and optional electric-heating import threshold.
+- `plants`: plant ID, launch date, optional commercial date, and optional electric-heating import threshold. A null `commercial_date` means the plant is non-commercial.
 - `days`: daily cumulative snapshots, including production, day/night export, import, consumption, inverter-reported losses, and daily currency rates.
 - `months`: monthly cumulative snapshots, including production, day/night export, import, consumption, inverter-reported losses, and optional manual USD/UAH fallback rates.
 - `month_tariffs`: immutable monthly import/export tariffs and export taxes.
+- `currency_rates`: shared daily USD/UAH and EUR/UAH source cache used by telemetry ingestion.
 - `plant_spendings`: every dated plant cost in USD. Supported types are `initial`, `damage_replacement`, and `improvement`.
 - `plant_pv_changes`: complete plant-owned PV timeline. One launch-date `commissioning` event establishes initial fields; later events may optionally link to matching `improvement` or `damage_replacement` spending.
 - `dam_prices`: hourly day-ahead market prices cached by market date, stored as UAH/kWh in `hour1` through `hour24`.
@@ -158,7 +159,7 @@ interface Input {
     readonly consumption: { readonly day: number; readonly night: number }
     readonly import: { readonly day: number; readonly night: number }
     readonly losses: { readonly day: number; readonly night: number }
-    readonly currency: { readonly uahUsd: number; readonly uahEur: number }
+    readonly currency?: { readonly uahUsd?: number; readonly uahEur?: number }
   }
   readonly thisMonth: {
     readonly production: number
@@ -168,7 +169,7 @@ interface Input {
     readonly losses: { readonly day: number; readonly night: number }
     readonly monetary: {
       readonly import: { readonly day: number; readonly night: number }
-      readonly export:
+      readonly export?:
         | { readonly value: number; readonly taxes: readonly [string, number][] }
         | { readonly day: number; readonly night: number; readonly taxes: readonly [string, number][] }
     }
@@ -278,11 +279,20 @@ DAM price refresh:
 
 - Each successful telemetry ingestion checks the greatest `dam_prices.updated_at` value.
 - A missing cache or cache at least 50 minutes old triggers a DAM source fetch and complete-row upsert.
-- Source: `https://n8n.levko.dog/webhook/dam?date=MM.YYYY`.
-- Every source request uses Basic authentication plus Cloudflare Access service-token headers. Configure `DAM_API_USER`, `DAM_API_PASS`, `CF_ACCESS_CLIENT_ID`, and `CF_ACCESS_CLIENT_SECRET` as Supabase Edge Function secrets. The Cloudflare Access token is shared by protected upstream APIs.
+- Source: `${API_URL}/dam?date=MM.YYYY`.
+- Every source request uses Basic authentication plus Cloudflare Access service-token headers. Configure `API_URL`, `DAM_API_USER`, `DAM_API_PASS`, `CF_ACCESS_CLIENT_ID`, and `CF_ACCESS_CLIENT_SECRET` as Supabase Edge Function secrets. The Cloudflare Access token is shared by protected upstream APIs.
 - Expected response: `{ "result": [{ "date": "YYYY-MM-DD", "prices": [24 numbers] }] }`.
 - Source prices are UAH/MWh. Each value is divided by `1000` before array indexes `0..23` map to UAH/kWh columns `hour1..hour24`.
 - DAM refresh failure is logged without failing telemetry ingestion; the next ingestion retries.
+
+Currency rate refresh:
+
+- Ingestion resolves USD/UAH and EUR/UAH centrally from `${API_URL}/cer`, using the shared `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` Edge secrets.
+- A current-day cache newer than 50 minutes is reused by every plant. A stale or missing cache triggers one source refresh and a `currency_rates` upsert.
+- Expected response: `{ "usd": { "sell": 42.5 }, "eur": { "sell": 48.5 } }`. Numeric strings are accepted; missing, non-finite, zero, and negative rates are rejected.
+- Source requests have a 15-second timeout.
+- Source failure uses the latest valid cached rates, including a previous day's row. If no shared cache exists yet, optional addon-supplied rates are used, then `0` as the final fallback.
+- Currency lookup, source, or cache-write failure never blocks telemetry ingestion. The resolved rates are stored on the daily telemetry row.
 
 ## Dashboard
 
@@ -395,7 +405,7 @@ Losses are informational energy values reported by the inverter. They are shown 
 
 Payment logic:
 
-- Commercial rules start at the beginning of the `commercial_date` month. Before that month, export is unpaid and does not offset import.
+- Commercial rules start at the beginning of the `commercial_date` month. Before that month, export is unpaid and does not offset import. A plant without `commercial_date` remains non-commercial for every period, and the commercial-period recovery forecast is unavailable.
 - If commercial export is active and export exceeds import, the net surplus earns export payout after taxes.
 - Otherwise export offsets day/night import proportionally, and remaining import is charged by day/night tariff.
 - For plants with an electric-heating threshold, October-April monthly rows treat the tariff day/night prices from Home Assistant as the discounted electric-heating rates. The first monthly threshold kWh are charged at those rates. Any import above the threshold is split proportionally by balanced day/night import and charged at regular day/night rates. When this rule is active, `consumed_price` uses the same threshold split for `consumed_day + consumed_night`.
@@ -694,9 +704,6 @@ Do not run local Supabase tests unless the user asks. The user normally applies 
        losses:
          day: sensor.deye_sun_20k_lp_electricity_losses_today_day
          night: sensor.deye_sun_20k_lp_electricity_losses_today_night
-       currency:
-         uahUsd: sensor.usd_selling_rate_dnipro
-         uahEur: sensor.eur_selling_rate_dnipro
      thisMonth:
        production: sensor.deye_sun_20k_lp_electricity_produced
        export:
@@ -716,15 +723,28 @@ Do not run local Supabase tests unless the user asks. The user normally applies 
            day: input_number.electricity_base_rate
            night: sensor.electricity_night_rate
          export:
-           day: input_number.electricity_export_rate
-           night: input_number.electricity_export_rate
-           taxes:
-             - type: vat
-               value: 18
-             - type: mil
-               value: 5
+           taxes: []
    ```
 5. Start and check logs to ensure it's running.
+
+Currency sensors are no longer required in Home Assistant. The Edge Function resolves rates centrally. Existing `payload.today.currency.uahUsd` and `uahEur` sensor mappings remain supported as bootstrap fallbacks when neither the source nor the shared cache is available.
+
+No green tariff needs no export price sensors. Keep the Supervisor form's empty mapping as `monetary.export.taxes: []`; the addon omits that placeholder from its request. Ingestion writes export prices `0`, taxes `[]`, while exported energy telemetry remains intact. The Edge payload also accepts `monetary.export` completely absent. For a green-tariff plant, configure the existing `day`, `night`, and tax values:
+
+```yaml
+monetary:
+  import:
+    day: input_number.electricity_base_rate
+    night: sensor.electricity_night_rate
+  export:
+    day: input_number.electricity_export_rate
+    night: input_number.electricity_export_rate
+    taxes:
+      - type: vat
+        value: 18
+      - type: mil
+        value: 5
+```
 
 The addon posts on the existing anchored 20-minute schedule. Each shot reads Home Assistant and utility-meter values once, builds one payload, and sends it up to three times when the request fails with a connection/timeout error, HTTP `408`/`429`, or any `5xx`. Request timeouts increase by attempt: 30 seconds, 60 seconds, then 90 seconds. The two retry delays are approximately 20 and 70 seconds with bounded jitter. Every attempt reuses the identical payload, which is safe because the telemetry writes are idempotent upserts or updates. Ordinary `4xx` responses are not retried. A recovered retry is logged without creating a Home Assistant notification; notifications are sent only after the retry budget is exhausted.
 

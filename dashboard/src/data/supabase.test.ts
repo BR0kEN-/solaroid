@@ -43,6 +43,20 @@ const greenTariffReport = {
 }
 
 describe('Supabase data mapping', () => {
+  it('maps a missing commercial date to a non-commercial plant', () => {
+    const loaded = toLoadedPlant({
+      plant: { ...plant, commercial_date: null },
+      months: [month('2026-01-01')],
+      days: [day('2026-01-31', 43)],
+      tariffs: [tariff],
+    })
+
+    expect(loaded.commercialDate).toBeUndefined()
+    expect(loaded.rows[0].isCommercial).toBe(false)
+    expect(loaded.dailyRows[0].isCommercial).toBe(false)
+    expect(loaded.rows[0].electricityPayment).toBe(-100)
+  })
+
   it('maps an initial investment payment as a dated spending', () => {
     const spending = toPlantSpending({
       id: 6,
