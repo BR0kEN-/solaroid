@@ -304,7 +304,7 @@ Dashboard modes:
 
 The current month in the Production, Consumption, Import, and Losses charts includes a projected full-month outline. It scales the accumulated value by local calendar time elapsed since the month began: `value / elapsed days × days in month`, using the latest ingestion timestamp. The denominator is floored at one day to dampen the first hours; from day two onward it uses completed days plus the current-day fraction. The projection is informational and does not replace stored values or financial calculations.
 
-On mobile, Solaroid uses a compact icon-only bottom navigation ordered as Refresh, Overview, Comparison, and Settings. Its surface is white in HA mode, and framed HA dashboards leave safe-area spacing to Home Assistant; standalone and portal views retain their own bottom inset. Overview keeps the Monthly/Daily and range controls at the top of its content. Settings opens a bottom sheet for language and currency. The ROI recovery block exposes compact Forecast and Breakdown actions for its existing detail popups. The desktop toolbar remains unchanged.
+On mobile, Solaroid uses a compact icon-only bottom navigation ordered as Refresh, Overview, Comparison, and Settings. Portal mode adds Sign out before Refresh and, when multiple plants are assigned, a plant selector immediately after Sign out. Its surface is white in HA mode, and framed HA dashboards leave safe-area spacing to Home Assistant; standalone and portal views retain their own bottom inset. Overview keeps the Monthly/Daily and range controls at the top of its content. Settings opens a bottom sheet for language and currency. The ROI recovery block exposes compact Forecast and Breakdown actions for its existing detail popups. On desktop, the conditional portal plant selector sits immediately before Sign out. It opens a content-width-constrained searchable dropdown over a dimmed portal backdrop; arrow keys, Home/End, Enter, and Escape are supported. During plant loading the dropdown and backdrop remain visible, controls are disabled, and the selected row shows progress.
 
 ### In-product guide
 
@@ -384,8 +384,8 @@ Manual approval flow:
 - User signs up in the portal.
 - Admin confirms the user in Supabase Auth.
 - Admin inserts one or more rows into `user_plant_access`, with scopes for each plant.
-- The first assigned plant returned by the Edge Function is treated as the main plant. Other assigned plants stay available for comparison.
-- Scopes still apply to the main plant for portal users. If the main plant row does not include `loc`, the dashboard hides its panel locations too.
+- The first assigned plant returned by the Edge Function opens by default. When multiple plants are assigned, the portal toolbar and mobile navigation expose a plant selector that reloads the dashboard for the chosen plant.
+- Scopes still apply to the selected plant for portal users. If its plant row does not include `loc`, the dashboard hides its panel locations too.
 
 ## Formulas
 
