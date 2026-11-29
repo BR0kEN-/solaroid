@@ -86,6 +86,17 @@ def load_config(path: Path = CONFIG_PATH) -> SolaroidConfig:
     with path.open(encoding="utf-8") as file:
         data = json_load(file)
 
+    currency = data.setdefault("payload", {}).setdefault("today", {}).setdefault("currency", {})
+    currency.setdefault("uahUsd", 0)
+    currency.setdefault("uahEur", 0)
+
+    monetary = data["payload"].setdefault("thisMonth", {}).setdefault("monetary", {})
+    monetary_export = monetary.get("export")
+    if isinstance(monetary_export, dict) and not any(
+        monetary_export.get(key) for key in ("value", "day", "night")
+    ):
+        monetary.pop("export")
+
     data["dtek"].pop("accountId", None)
     data["dtek"].pop("cookies", None)
     data["dtek"].pop("department", None)

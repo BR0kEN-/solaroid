@@ -120,7 +120,7 @@ declare global {
       interface Record {
         readonly id: Id
         readonly launch_date: Date.Ymd
-        readonly commercial_date: Date.Ymd
+        readonly commercial_date: Date.Ymd | null
         readonly electric_heating_import_threshold_kwh?: number
         readonly capacity_kwp?: number
         readonly modules?: number
@@ -194,6 +194,31 @@ declare global {
       interface Storage {
         getLatestDamPriceUpdatedAt(): Promise<string | undefined>
         upsertDamPrices(rows: readonly Record[]): Promise<void>
+      }
+    }
+
+    namespace Currency {
+      interface Rates {
+        readonly uahUsd: number
+        readonly uahEur: number
+      }
+
+      interface Record {
+        readonly date: Date.Ymd
+        readonly updated_at: string
+        readonly uah_usd_rate: number
+        readonly uah_eur_rate: number
+      }
+
+      interface UpsertRecord {
+        readonly date: Date.Ymd
+        readonly uah_usd_rate: number
+        readonly uah_eur_rate: number
+      }
+
+      interface Storage {
+        getLatestCurrencyRates(): Promise<Record | undefined>
+        upsertCurrencyRates(record: UpsertRecord): Promise<void>
       }
     }
 

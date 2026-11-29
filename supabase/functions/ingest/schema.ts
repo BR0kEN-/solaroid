@@ -22,6 +22,22 @@ const WithTaxes = {
   taxes: z.array(z.tuple([String, Number])),
 }
 
+const OptionalCurrency = z.object({
+  uahUsd: Number.optional(),
+  uahEur: Number.optional(),
+}).optional()
+
+const OptionalMonetaryExport = z.preprocess(
+  (value) => value && typeof value === 'object' &&
+      !('value' in value) && !('day' in value) && !('night' in value)
+    ? undefined
+    : value,
+  z.union([
+    z.object({ value: Number, ...WithTaxes }),
+    DayNight.extend(WithTaxes),
+  ]).optional(),
+)
+
 const Month = z
   .string()
   .refine(dateUtil.granularity.is.month)
@@ -37,19 +53,13 @@ const Period = z.object({
 
 export const Input = z.object({
   today: Period.extend({
-    currency: z.object({
-      uahUsd: Number,
-      uahEur: Number,
-    }),
+    currency: OptionalCurrency,
   }),
   thisMonth: Period.extend({
     monetary: z.object({
       import: DayNight,
       // Old - number, new - day/night.
-      export: z.union([
-        z.object({ value: Number, ...WithTaxes }),
-        DayNight.extend(WithTaxes),
-      ]),
+      export: OptionalMonetaryExport,
     }),
     utility: z.object({
       month: Month,
@@ -112,8 +122,18 @@ export const Dam = z.object({
   ),
 })
 
+export const CurrencyRates = z.object({
+  usd: z.object({
+    sell: z.coerce.number().finite().positive(),
+  }),
+  eur: z.object({
+    sell: z.coerce.number().finite().positive(),
+  }),
+})
+
 export type Input = z.infer<typeof Input>
 export type Panel = z.infer<typeof Panel>
 export type HistoricalPanel = z.infer<typeof HistoricalPanel>
 export type PvChangeOperations = z.infer<typeof PvChangeOperations>
 export type Dam = z.infer<typeof Dam>
+export type CurrencyRates = z.infer<typeof CurrencyRates>

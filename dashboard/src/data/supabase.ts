@@ -5,7 +5,7 @@ import type { EnergySnapshot, ExportTax, GreenTariffReport, LoadedData, MonthRec
 interface PlantRecord {
   readonly id: string
   readonly launch_date: string
-  readonly commercial_date: string
+  readonly commercial_date: string | null
   readonly electric_heating_import_threshold_kwh?: number | null
   readonly capacity_kwp?: number
   readonly modules?: number
@@ -193,8 +193,8 @@ export function toLoadedPlant({
   const monthlyRates = latestUsdRateByMonth(days)
   const fallbackUsdRate = latestPositiveRate(days)
   const tariffByMonth = new Map(tariffs.map((tariff) => [tariff.date, tariff]))
-  const commercialDate = parseDate(plant.commercial_date)
-  const commercialPeriodStart = parseDate(dateMonth(commercialDate))
+  const commercialDate = plant.commercial_date ? parseDate(plant.commercial_date) : undefined
+  const commercialPeriodStart = commercialDate ? parseDate(dateMonth(commercialDate)) : undefined
   const electricHeatingThresholdKwh = plant.electric_heating_import_threshold_kwh ?? undefined
   const adjustedDays = applyUtilityMeterToDays(days, utilityTargetsByMonth(months))
   const dailyRows = adjustedDays.map((day) => toDailyRow(day, tariffByMonth.get(monthDate(day.date)), commercialPeriodStart))
@@ -375,7 +375,7 @@ function toMonthRow(
   row: MonthRecord,
   tariffRecord: TariffRecord | undefined,
   usdRate: number,
-  commercialDate: Date,
+  commercialDate: Date | undefined,
   electricHeatingThresholdKwh?: number,
   monthDailyRows?: readonly MonthRow[],
 ): MonthRow {
@@ -391,7 +391,7 @@ function toMonthRow(
   })
 }
 
-function toDailyRow(row: DayRecord, tariffRecord: TariffRecord | undefined, commercialDate: Date): MonthRow {
+function toDailyRow(row: DayRecord, tariffRecord: TariffRecord | undefined, commercialDate: Date | undefined): MonthRow {
   const tariff = toTariff(tariffRecord)
   return toDashboardRow({
     row,
@@ -417,12 +417,14 @@ function toDashboardRow({
   readonly usdRate: number
   readonly date: Date
   readonly month: string
-  readonly commercialDate: Date
+  readonly commercialDate?: Date
   readonly monthDailyRows?: readonly MonthRow[]
 }): MonthRow {
   const utilityMeter = toUtilityMeter(row)
   const snapshot = toSnapshot(row, utilityMeter)
-  const isCommercial = monthDailyRows?.some((dailyRow) => dailyRow.isCommercial) ?? date >= commercialDate
+  const isCommercial = commercialDate
+    ? monthDailyRows?.some((dailyRow) => dailyRow.isCommercial) ?? date >= commercialDate
+    : false
   const transitionTotals = commercialTransitionTotals(row.date, commercialDate, monthDailyRows)
   const rowConsumedPrice = consumedPrice(snapshot, tariff)
   const rowPayment = payment(snapshot, tariff, isCommercial)
@@ -517,7 +519,8 @@ function hasFiniteNumber(value: Record<string, unknown>, key: string) {
   return typeof value[key] === 'number' && Number.isFinite(value[key])
 }
 
-function commercialTransitionTotals(month: string, commercialDate: Date, monthDailyRows?: readonly MonthRow[]) {
+function commercialTransitionTotals(month: string, commercialDate?: Date, monthDailyRows?: readonly MonthRow[]) {
+  if (!commercialDate) return undefined
   if (!monthDailyRows?.length) return undefined
   if (month !== dateMonth(commercialDate)) return undefined
   if (parseDate(month) >= commercialDate) return undefined

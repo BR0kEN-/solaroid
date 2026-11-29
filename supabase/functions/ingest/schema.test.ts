@@ -74,6 +74,57 @@ Deno.test('ingest input accepts payload without utility meter values', () => {
   }
 })
 
+Deno.test('ingest input accepts centralized currency and no green tariff', () => {
+  const parsed = Input.parse({
+    today: {
+      production: 1,
+      export: 2,
+      consumption: { day: 3, night: 4 },
+      import: { day: 5, night: 6 },
+      losses: { day: 0.5, night: 0.25 },
+    },
+    thisMonth: {
+      production: 10,
+      export: 20,
+      consumption: { day: 30, night: 40 },
+      import: { day: 50, night: 60 },
+      losses: { day: 1.5, night: 1.25 },
+      monetary: {
+        import: { day: 4.32, night: 2.16 },
+      },
+    },
+  })
+
+  if (parsed.today.currency !== undefined) throw new Error('currency should be optional')
+  if (parsed.thisMonth.monetary.export !== undefined) throw new Error('export tariff should be optional')
+})
+
+Deno.test('ingest input treats empty addon tariff block as no green tariff', () => {
+  const parsed = Input.parse({
+    today: {
+      production: 1,
+      export: 2,
+      consumption: { day: 3, night: 4 },
+      import: { day: 5, night: 6 },
+      losses: { day: 0.5, night: 0.25 },
+      currency: {},
+    },
+    thisMonth: {
+      production: 10,
+      export: 20,
+      consumption: { day: 30, night: 40 },
+      import: { day: 50, night: 60 },
+      losses: { day: 1.5, night: 1.25 },
+      monetary: {
+        import: { day: 4.32, night: 2.16 },
+        export: { taxes: [] },
+      },
+    },
+  })
+
+  if (parsed.thisMonth.monetary.export !== undefined) throw new Error('empty export tariff not removed')
+})
+
 Deno.test('PV change schema accepts capacity reductions and full-field removals', () => {
   const field = {
     id: 'south', modules: 11, power: 4_510, azimuth: 180, slope: 30,

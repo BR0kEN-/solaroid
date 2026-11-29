@@ -1,8 +1,8 @@
 import { Dam as DamSchema } from './schema.ts'
 import { dateUtil } from './utils/date.ts'
-import { DAM_API_HEADERS } from './config.ts'
+import { API_URL, DAM_API_HEADERS } from './config.ts'
 
-const API_URL = new URL('https://n8n.levko.dog/webhook/dam')
+const DAM_API_URL = new URL(`${API_URL.replace(/\/$/, '')}/dam`)
 const REFRESH_INTERVAL_MS = 50 * 60 * 1000
 
 interface Config {
@@ -55,10 +55,11 @@ class Dam {
   }
 
   protected async fetchMonth(month: string): Promise<readonly Solaroid.Supabase.Dam.Record[]> {
-    API_URL.searchParams.set('date', month)
+    const url = new URL(DAM_API_URL)
+    url.searchParams.set('date', month)
 
     const response = await this.config.fetcher(
-      API_URL,
+      url,
       {
         headers: DAM_API_HEADERS,
       },
