@@ -1,46 +1,30 @@
 from base64 import b64encode
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import cached_property
 from json import load as json_load
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlsplit
+from typing import Any, Literal
 
 
 CONFIG_PATH = Path("/data/options.json")
 
 
 @dataclass(frozen=True)
-class CloudflareAccessConfig:
-    clientId: str = ""
-    clientSecret: str = ""
-
-
-@dataclass(frozen=True)
-class CloudflareConfig:
-    access: CloudflareAccessConfig = field(default_factory=CloudflareAccessConfig)
-
-
-@dataclass(frozen=True)
 class DtekConfig:
-    endpoint: str
+    department: Literal["dnem", "krem", "kem", "oem"]
+    accountId: int
     phone: str
     password: str
     intervalMinutes: int
-    cloudflare: CloudflareConfig = field(default_factory=CloudflareConfig)
 
     def __post_init__(self) -> None:
-        if self.enabled and self.uses_cloudflare_access:
-            if not self.cloudflare.access.clientId or not self.cloudflare.access.clientSecret:
-                raise ValueError(
-                    "dtek.cloudflare.access.clientId and dtek.cloudflare.access.clientSecret "
-                    "are required for HTTPS endpoints"
-                )
+        if isinstance(self.accountId, bool) or not isinstance(self.accountId, int) or self.accountId < 0:
+            raise ValueError("dtek.accountId must be a non-negative integer")
 
     @cached_property
     def enabled(self) -> bool:
         return (
-            self.endpoint != ""
+            self.accountId > 0
             and self.phone != "+380970000000"
             and self.password != ""
         )
@@ -48,20 +32,6 @@ class DtekConfig:
     @cached_property
     def auth(self) -> str:
         return b64encode(f"{self.phone}:{self.password}".encode("utf-8")).decode("ascii")
-
-    @cached_property
-    def uses_cloudflare_access(self) -> bool:
-        return urlsplit(self.endpoint).scheme.lower() == "https"
-
-    @cached_property
-    def cf_access_headers(self) -> dict[str, str]:
-        if not self.uses_cloudflare_access:
-            return {}
-
-        return {
-            "CF-Access-Client-Id": self.cloudflare.access.clientId,
-            "CF-Access-Client-Secret": self.cloudflare.access.clientSecret,
-        }
 
 
 @dataclass(frozen=True)
@@ -97,16 +67,13 @@ def load_config(path: Path = CONFIG_PATH) -> SolaroidConfig:
     ):
         monetary.pop("export")
 
-    data["dtek"].pop("accountId", None)
     data["dtek"].pop("cookies", None)
-    data["dtek"].pop("department", None)
+    data["dtek"].pop("endpoint", None)
     data["dtek"].pop("cf_access_client_id", None)
     data["dtek"].pop("cf_access_client_secret", None)
-    cloudflare = data["dtek"].get("cloudflare", {})
-    access = cloudflare.get("access", {})
-    data["dtek"]["cloudflare"] = CloudflareConfig(
-        access=CloudflareAccessConfig(**access),
-    )
+    data["dtek"].pop("cloudflare", None)
+    data["dtek"].setdefault("department", "dnem")
+    data["dtek"].setdefault("accountId", 0)
     data["dtek"] = DtekConfig(**data["dtek"])
 
     data.setdefault("notifications", {"mobileServices": ("notify.notify_admins",)})

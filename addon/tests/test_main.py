@@ -6,8 +6,6 @@ import requests
 
 from solaroid import solaroid as solaroid_client
 from solaroid.config import (
-    CloudflareAccessConfig,
-    CloudflareConfig,
     DtekConfig,
     NotificationsConfig,
     SolaroidConfig,
@@ -36,16 +34,11 @@ def config() -> SolaroidConfig:
             },
         },
         dtek=DtekConfig(
-            endpoint="https://example.test",
+            department="dnem",
+            accountId=120002030125,
             phone="+380970000000",
             password="secret",
             intervalMinutes=60,
-            cloudflare=CloudflareConfig(
-                access=CloudflareAccessConfig(
-                    clientId="client-id",
-                    clientSecret="client-secret",
-                ),
-            ),
         ),
         notifications=NotificationsConfig(mobileServices=("notify.notify_admins", "notify.mobile_app_phone")),
     )
@@ -325,7 +318,7 @@ def test_loads_without_top_level_interval_minutes(tmp_path) -> None:
         "api": "https://example.supabase.co",
         "token": "token",
         "dtek": {
-            "accountId": "old",
+            "accountId": 120002030125,
             "cookies": {"old": "cookie"},
             "department": "dnem",
             "endpoint": "https://example.test",
@@ -357,7 +350,7 @@ def test_loads_without_top_level_interval_minutes(tmp_path) -> None:
     assert loaded.api == "https://example.supabase.co"
     assert not hasattr(loaded, "intervalMinutes")
     assert loaded.dtek.intervalMinutes == 60
-    assert loaded.dtek.cloudflare.access.clientId == "client-id"
-    assert loaded.dtek.cloudflare.access.clientSecret == "client-secret"
+    assert loaded.dtek.department == "dnem"
+    assert loaded.dtek.accountId == 120002030125
     assert loaded.payload["today"]["currency"] == {"uahUsd": 0, "uahEur": 0}
     assert "export" not in loaded.payload["thisMonth"]["monetary"]
