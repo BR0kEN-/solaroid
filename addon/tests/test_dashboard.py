@@ -15,7 +15,8 @@ def dashboard_config() -> SolaroidConfig:
         token="secret-token",
         payload={},
         dtek=DtekConfig(
-            endpoint="",
+            department="dnem",
+            accountId=0,
             phone="+380970000000",
             password="",
             intervalMinutes=60,

@@ -6,11 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from solaroid.config import CloudflareAccessConfig, CloudflareConfig, DtekConfig
+from solaroid.config import DtekConfig
 from solaroid.utility import (
+    DTEK_REQUEST_TIMEOUT,
     Dtek,
     UtilityMeterFetchError,
     UtilityMeterStaleError,
+    dtek_auth_url,
+    dtek_history_url,
     expected_utility_month,
     fetch_history,
     utility_payload,
@@ -18,12 +21,6 @@ from solaroid.utility import (
 
 
 FIXTURES = Path(__file__).parent / "__fixtures__"
-
-
-def cloudflare(client_id: str = "client-id", client_secret: str = "client-secret") -> CloudflareConfig:
-    return CloudflareConfig(
-        access=CloudflareAccessConfig(clientId=client_id, clientSecret=client_secret),
-    )
 
 
 def response_payload() -> dict[str, object]:
@@ -83,53 +80,49 @@ def load_fixture(name: str) -> dict[str, object]:
     return payload
 
 
-def config() -> DtekConfig:
+def config(department: str = "dnem") -> DtekConfig:
     return DtekConfig(
-        endpoint="https://example.test",
+        department=department,
+        accountId=120002030125,
         phone="+380971234567",
         password="secret",
         intervalMinutes=0,
-        cloudflare=cloudflare(),
     )
 
 
 def slow_config() -> DtekConfig:
     return DtekConfig(
-        endpoint="https://example.test",
+        department="dnem",
+        accountId=120002030125,
         phone="+380971234567",
         password="secret",
         intervalMinutes=60,
-        cloudflare=cloudflare(),
     )
 
 
 @pytest.mark.parametrize(
-    ("client_id", "client_secret"),
-    [("", ""), ("client-id", ""), ("", "client-secret")],
+    "account_id",
+    [-1, "120002030125", True],
 )
-def test_https_endpoint_requires_cloudflare_access_credentials(
-    client_id: str,
-    client_secret: str,
-) -> None:
-    with pytest.raises(ValueError, match="are required for HTTPS endpoints"):
+def test_account_id_must_be_a_non_negative_integer(account_id: object) -> None:
+    with pytest.raises(ValueError, match="accountId must be a non-negative integer"):
         DtekConfig(
-            endpoint="https://example.test",
+            department="dnem",
+            accountId=account_id,  # type: ignore[arg-type]
             phone="+380971234567",
             password="secret",
             intervalMinutes=60,
-            cloudflare=cloudflare(client_id, client_secret),
         )
 
 
-def test_http_endpoint_does_not_require_cloudflare_access_credentials() -> None:
-    result = DtekConfig(
-        endpoint="http://example.test",
+def test_zero_account_id_disables_dtek() -> None:
+    assert DtekConfig(
+        department="dnem",
+        accountId=0,
         phone="+380971234567",
         password="secret",
         intervalMinutes=60,
-    )
-
-    assert result.cf_access_headers == {}
+    ).enabled is False
 
 
 def expected_two_zone_payload() -> dict[str, object]:
@@ -210,38 +203,81 @@ def test_expected_utility_month_covers_start_grace_only() -> None:
     assert expected_utility_month(date(2026, 7, 4)) is None
 
 
-def test_fetch_history_calls_endpoint_with_basic_auth(monkeypatch) -> None:
+def test_fetch_history_authenticates_then_requests_account_history(monkeypatch) -> None:
     calls: list[dict[str, object]] = []
 
+    class Response:
+        def __init__(self, payload: dict[str, object]) -> None:
+            self.payload = payload
+
+        def raise_for_status(self) -> None:
+            pass
+
+        def json(self) -> dict[str, object]:
+            return self.payload
+
+    responses = [Response({"user": {"token": "dtek-token"}}), Response(response_payload())]
+
+    def post(
+        url: str,
+        headers: dict[str, str],
+        json: dict[str, object],
+        timeout: int,
+    ) -> Response:
+        calls.append({"url": url, "headers": headers, "json": json, "timeout": timeout})
+        return responses[len(calls) - 1]
+
+    monkeypatch.setattr("solaroid.utility.requests.post", post)
+
+    payload = fetch_history(config("krem"))
+
+    token = base64.b64encode(b"+380971234567:secret").decode("ascii")
+    assert calls == [
+        {
+            "url": dtek_auth_url("krem"),
+            "headers": {
+                "Authorization": f"Basic {token}",
+                "Accept": "application/json",
+            },
+            "json": {
+                "site": "krem",
+                "phone": "+380971234567",
+                "language": "en-US",
+                "platform": "MacIntel",
+                "userType": "person",
+            },
+            "timeout": DTEK_REQUEST_TIMEOUT,
+        },
+        {
+            "url": dtek_history_url("krem"),
+            "headers": {
+                "Authorization": "Bearer dtek-token",
+                "Accept": "application/json",
+            },
+            "json": {
+                "url": "/person/cust_data_history",
+                "token": "dtek-token",
+                "account": "120002030125",
+                "userType": "person",
+            },
+            "timeout": DTEK_REQUEST_TIMEOUT,
+        },
+    ]
+    assert payload == response_payload()
+
+
+def test_fetch_history_rejects_auth_response_without_token(monkeypatch) -> None:
     class Response:
         def raise_for_status(self) -> None:
             pass
 
         def json(self) -> dict[str, object]:
-            return response_payload()
+            return {"status": "fail"}
 
-    def get(url: str, headers: dict[str, str], timeout: int) -> Response:
-        calls.append({"url": url, "headers": headers, "timeout": timeout})
-        return Response()
+    monkeypatch.setattr("solaroid.utility.requests.post", lambda *_args, **_kwargs: Response())
 
-    monkeypatch.setattr("solaroid.utility.requests.get", get)
-
-    payload = fetch_history(config())
-
-    token = base64.b64encode(b"+380971234567:secret").decode("ascii")
-    assert calls == [
-        {
-            "url": "https://example.test",
-            "headers": {
-                "Authorization": f"Basic {token}",
-                "Accept": "application/json",
-                "CF-Access-Client-Id": "client-id",
-                "CF-Access-Client-Secret": "client-secret",
-            },
-            "timeout": 45,
-        }
-    ]
-    assert payload == response_payload()
+    with pytest.raises(ValueError, match="missing user.token"):
+        fetch_history(config())
 
 
 def test_failed_fetch_updates_failure_state_without_clearing_cached_payload(tmp_path, monkeypatch) -> None:

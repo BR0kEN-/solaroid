@@ -678,13 +678,10 @@ Do not run local Supabase tests unless the user asks. The user normally applies 
    api: https://PROJECT.supabase.co
    token: SECURE1
    dtek:
-     endpoint: http://192.168.68.59:54000/webhook/um?department=dnem&accountId=nest2
+     department: dnem
+     accountId: 120000000000
      phone: "+380123456789"
      password: SECURE2
-     cloudflare:
-       access:
-         clientId: ""
-         clientSecret: ""
      intervalMinutes: 60
    notifications:
      mobileServices:
@@ -777,7 +774,4 @@ During the first three days of a month, the addon expects the previous month's c
 
 Failure-notification titles include the Home Assistant instance name from `Settings -> System -> General`, for example `Solaroid (Bondas): Ingest failed`. Give each Home Assistant instance a distinct name so notifications sent to the same device remain identifiable. The addon reads the name once at startup; a temporary lookup failure does not stop ingestion and uses `Home Assistant` as the fallback label until restart.
 
-> [!NOTE]
-> The `dtek.endpoint` is expected to return the same structure as `POST https://ok.dtek-dnem.com.ua/api/get-common`. Include any proxy path, account alias, department, or query parameters directly in the endpoint URL. Due to the Incapsula endpoints protection, querying it is not as simple as sending the request. A decent proxy-server is a solution.
-
-An enabled `https://` DTEK endpoint requires both `dtek.cloudflare.access.clientId` and `dtek.cloudflare.access.clientSecret`. The addon sends them as `CF-Access-Client-Id` and `CF-Access-Client-Secret`. HTTP endpoints require neither credential and never receive these headers.
+The add-on reads DTEK utility history directly. Select `dnem`, `krem`, `kem`, or `oem` in the `department` dropdown. The add-on authenticates against `POST https://ok.dtek-<department>.com.ua/api/auth/person`, then requests `POST https://ok.dtek-<department>.com.ua/api/get-common` for the configured numeric `accountId`. `phone` and `password` are sent only from the local add-on to DTEK; Solaroid, n8n, Supabase, and Cloudflare do not receive them. No proxy endpoint, account alias, Cloudflare Access key, or precheck is involved. Set `accountId: 0` to disable DTEK utility-meter fetching.

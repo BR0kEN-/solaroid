@@ -24,6 +24,8 @@ DAY_SCALE = "04"
 NIGHT_SCALE = "05"
 DAY_KEY = "day"
 NIGHT_KEY = "night"
+DTEK_USER_TYPE = "person"
+DTEK_REQUEST_TIMEOUT = 45
 
 
 @dataclass(frozen=True)
@@ -50,18 +52,66 @@ class StaleUtilityDataError(ValueError):
     pass
 
 
+def dtek_api_url(department: str) -> str:
+    return f"https://ok.dtek-{department}.com.ua/api"
+
+
+def dtek_auth_url(department: str) -> str:
+    return f"{dtek_api_url(department)}/auth/{DTEK_USER_TYPE}"
+
+
+def dtek_history_url(department: str) -> str:
+    return f"{dtek_api_url(department)}/get-common"
+
+
 def fetch_history(config: DtekConfig) -> dict[str, Any]:
-    response = requests.get(
-        config.endpoint,
+    auth_response = requests.post(
+        dtek_auth_url(config.department),
         headers={
             "Authorization": f"Basic {config.auth}",
             "Accept": "application/json",
-            **config.cf_access_headers,
         },
-        timeout=45,
+        json={
+            "site": config.department,
+            "phone": config.phone,
+            "language": "en-US",
+            "platform": "MacIntel",
+            "userType": DTEK_USER_TYPE,
+        },
+        timeout=DTEK_REQUEST_TIMEOUT,
     )
-    response.raise_for_status()
-    return response.json()
+    auth_response.raise_for_status()
+    auth_payload = auth_response.json()
+
+    try:
+        token = auth_payload["user"]["token"]
+    except (KeyError, TypeError) as error:
+        raise ValueError("DTEK auth response missing user.token") from error
+
+    if not isinstance(token, str) or not token:
+        raise ValueError("DTEK auth response missing user.token")
+
+    history_response = requests.post(
+        dtek_history_url(config.department),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+        },
+        json={
+            "url": f"/{DTEK_USER_TYPE}/cust_data_history",
+            "token": token,
+            "account": str(config.accountId),
+            "userType": DTEK_USER_TYPE,
+        },
+        timeout=DTEK_REQUEST_TIMEOUT,
+    )
+    history_response.raise_for_status()
+    payload = history_response.json()
+
+    if not isinstance(payload, dict):
+        raise ValueError("DTEK history response must be an object")
+
+    return payload
 
 
 def parse_value(value: Any) -> Decimal:

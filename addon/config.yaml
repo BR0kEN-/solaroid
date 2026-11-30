@@ -2,7 +2,7 @@
 url: https://github.com/Firstvector/solaroid
 name: Solaroid
 slug: solaroid
-version: 0.1.27
+version: 0.1.28
 description: Push Home Assistant solar telemetry and utility meter readings to Solaroid backend.
 init: false
 arch:
@@ -17,14 +17,10 @@ options:
   api: "https://PROJECT.supabase.co"
   token: ""
   dtek:
-    # Include account/department/path/query params here if your proxy needs them.
-    endpoint: "https://example.com/um?department=dnem&accountId=nest"
+    department: dnem
+    accountId: 120000000000
     phone: "+380970000000"
     password: ""
-    cloudflare:
-      access:
-        clientId: ""
-        clientSecret: ""
     intervalMinutes: 60
   notifications:
     mobileServices:
@@ -69,15 +65,12 @@ schema:
   api: "url"
   token: "password"
   dtek:
-    endpoint: "url"
+    department: "list(dnem|krem|kem|oem)"
+    accountId: "int(0,)"
     # Between 20 mins and 3 days (60*24*3).
     intervalMinutes: "int(20,4320)"
     phone: "match(^\\+380\\d{9}$)"
     password: "password"
-    cloudflare:
-      access:
-        clientId: "password"
-        clientSecret: "password"
   notifications:
     mobileServices:
       - "str"
