@@ -73,6 +73,8 @@ def load_config(path: Path = CONFIG_PATH) -> SolaroidConfig:
     data["dtek"].pop("cf_access_client_secret", None)
     data["dtek"].pop("cloudflare", None)
     data["dtek"].setdefault("department", "dnem")
+    if isinstance(data["dtek"].get("accountId"), str):
+        data["dtek"]["accountId"] = 0
     data["dtek"].setdefault("accountId", 0)
     data["dtek"] = DtekConfig(**data["dtek"])
 
