@@ -333,9 +333,9 @@ Dashboard config:
 VITE_APP_MODE=ha
 VITE_SUPABASE_URL=https://PROJECT_ID.supabase.co
 VITE_API_PATH=/functions/v1/ingest
-VITE_FORECAST_LATITUDE=58.33
-VITE_FORECAST_LONGITUDE=34.04
 ```
+
+Current-month daylight forecasting uses the active plant's PV field coordinates from the API. If location access is unavailable, the dashboard falls back to calendar-time pace projection. Location is never embedded in the dashboard bundle.
 
 Access token is read from the URL hash:
 
@@ -726,6 +726,29 @@ Do not run local Supabase tests unless the user asks. The user normally applies 
            taxes: []
    ```
 5. Start and check logs to ensure it's running.
+6. Open the bundled dashboard with **Open Web UI** on the add-on page, or enable its Solaroid sidebar item.
+
+The add-on image contains the HA dashboard and serves it from the existing Python process through Home Assistant Ingress. At startup, `bashio::app.ingress_port` supplies the port configured by Supervisor instead of duplicating it in Python; the manifest default is `8099`. Home Assistant authenticates access to the page; the add-on writes its configured `api` and `token` into a non-cached runtime configuration file at startup. No dashboard files are copied into `/config/www`, and no token-bearing iframe URL is needed for the ingress page. The static listener accepts only the Supervisor ingress proxy address. There is no separate web-server process or nginx dependency.
+
+Dashboard and Python changes roll out together as one prebuilt add-on image. Generated dashboard files are not committed. The root-context multi-stage Docker build compiles `dashboard/`, installs `addon/`, and copies only the dashboard output into the final image.
+
+Pull requests run the complete CI suite and build the amd64 image without publishing it. A push to `main` builds native amd64 and aarch64 images with the current Home Assistant builder actions, signs them with GitHub OIDC, and publishes a signed multi-arch manifest to:
+
+```text
+ghcr.io/br0ken-/solaroid:VERSION
+```
+
+`addon/config.yaml` uses the same version as the GHCR tag. Keep it equal to `addon/pyproject.toml`; CI checks this. Bump both before merging an add-on release. The workflow treats existing version tags as immutable: rerunning CI with an already-published version rebuilds for validation but does not replace the image.
+
+The first published GHCR package is private by default. Open the `solaroid` package settings once and change visibility to **Public** so Home Assistant can pull it anonymously. Public visibility cannot be reversed. No credentials are stored in the image; the add-on creates its token-bearing runtime configuration at startup.
+
+For a local root-context image build:
+
+```sh
+rtk make addon-image
+```
+
+Hashed assets are cached immutably; `index.html` and `runtime-config.js` are never cached. Existing separately deployed `/local/solaroid` dashboards and hash-token URLs remain supported.
 
 Currency sensors are no longer required in Home Assistant. The Edge Function resolves rates centrally. Existing `payload.today.currency.uahUsd` and `uahEur` sensor mappings remain supported as bootstrap fallbacks when neither the source nor the shared cache is available.
 

@@ -1,0 +1,1 @@
+window.__SOLAROID_RUNTIME_CONFIG__ = {}

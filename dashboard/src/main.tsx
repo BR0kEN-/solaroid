@@ -22,7 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { configureDashboardAccess, getMonthDocumentUrl, loadDashboardData, loadPlantData, loadPlantGranularity } from "./data/supabase";
-import { API_URL, APP_MODE, FORECAST_LATITUDE, FORECAST_LONGITUDE, SUPABASE_ANON_KEY, SUPABASE_URL } from "./config";
+import { API_URL, APP_MODE, RUNTIME_ACCESS_TOKEN, SUPABASE_ANON_KEY, SUPABASE_URL } from "./config";
 import { moneyFromUah, moneyFromUsd, moneyToUah, rowRoiMoney, sumRowsFromUah, sumRowsRoiMoney, type Currency } from "./domain/money";
 import { calculateCommercialEndRecovery, calculatePayback } from "./domain/payback";
 import { calculateForecast } from "./domain/forecast";
@@ -1764,50 +1764,53 @@ function dayOfYear(date: Date) {
   return Math.floor((startOfDay(date).getTime() - start.getTime()) / (24 * 60 * 60 * 1000));
 }
 
-function daylightMinutes(date: Date, latitude = FORECAST_LATITUDE) {
-  const latitudeRad = (latitude * Math.PI) / 180;
+function daylightMinutes(date: Date, coordinate: PvCoordinate) {
+  const latitudeRad = (coordinate.lat * Math.PI) / 180;
   const declination = 0.409 * Math.sin(((2 * Math.PI) / 365) * dayOfYear(date) - 1.39);
   const hourAngleValue = -Math.tan(latitudeRad) * Math.tan(declination);
   const hourAngle = Math.acos(Math.min(1, Math.max(-1, hourAngleValue)));
   return (24 * 60 * hourAngle) / Math.PI;
 }
 
-function daylightWindow(date: Date, latitude = FORECAST_LATITUDE, longitude = FORECAST_LONGITUDE) {
+function daylightWindow(date: Date, coordinate: PvCoordinate) {
   const noon = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12);
   const timezoneOffsetHours = -noon.getTimezoneOffset() / 60;
-  const solarNoonHour = 12 + timezoneOffsetHours - longitude / 15;
-  const daylightHours = daylightMinutes(date, latitude) / 60;
+  const solarNoonHour = 12 + timezoneOffsetHours - coordinate.lng / 15;
+  const daylightHours = daylightMinutes(date, coordinate) / 60;
   return {
     start: new Date(date.getFullYear(), date.getMonth(), date.getDate(), solarNoonHour - daylightHours / 2),
     end: new Date(date.getFullYear(), date.getMonth(), date.getDate(), solarNoonHour + daylightHours / 2),
   };
 }
 
-function elapsedDaylightMinutes(date: Date, asOf: Date) {
+function elapsedDaylightMinutes(date: Date, asOf: Date, coordinate: PvCoordinate) {
   if (asOf < startOfDay(date)) return 0;
-  const { start, end } = daylightWindow(date);
-  if (asOf >= end) return daylightMinutes(date);
+  const { start, end } = daylightWindow(date, coordinate);
+  if (asOf >= end) return daylightMinutes(date, coordinate);
   if (asOf <= start) return 0;
   return Math.max(0, (asOf.getTime() - start.getTime()) / (60 * 1000));
 }
 
-function monthDaylightMinutes(date: Date) {
+function monthDaylightMinutes(date: Date, coordinate: PvCoordinate) {
   return Array.from({ length: daysInMonth(date) }, (_, index) =>
-    daylightMinutes(new Date(date.getFullYear(), date.getMonth(), index + 1)),
+    daylightMinutes(new Date(date.getFullYear(), date.getMonth(), index + 1), coordinate),
   ).reduce((sum, minutes) => sum + minutes, 0);
 }
 
-function elapsedMonthDaylightMinutes(date: Date, asOf: Date) {
-  if (!sameMonth(date, asOf)) return monthDaylightMinutes(date);
+function elapsedMonthDaylightMinutes(date: Date, asOf: Date, coordinate: PvCoordinate) {
+  if (!sameMonth(date, asOf)) return monthDaylightMinutes(date, coordinate);
   return Array.from({ length: asOf.getDate() }, (_, index) => {
     const currentDate = new Date(date.getFullYear(), date.getMonth(), index + 1);
-    return index + 1 === asOf.getDate() ? elapsedDaylightMinutes(currentDate, asOf) : daylightMinutes(currentDate);
+    return index + 1 === asOf.getDate()
+      ? elapsedDaylightMinutes(currentDate, asOf, coordinate)
+      : daylightMinutes(currentDate, coordinate);
   }).reduce((sum, minutes) => sum + minutes, 0);
 }
 
-function forecastMonthValue(value: number, date: Date, asOf = new Date()) {
-  const totalDaylight = monthDaylightMinutes(date);
-  const elapsedDaylight = Math.max(60, elapsedMonthDaylightMinutes(date, asOf));
+function forecastMonthValue(value: number, date: Date, asOf = new Date(), coordinate?: PvCoordinate) {
+  if (!coordinate) return monthlyPaceEstimate(value, date, asOf) ?? value;
+  const totalDaylight = monthDaylightMinutes(date, coordinate);
+  const elapsedDaylight = Math.max(60, elapsedMonthDaylightMinutes(date, asOf, coordinate));
   return (value / elapsedDaylight) * totalDaylight;
 }
 
@@ -1818,8 +1821,9 @@ function forecastProductionValue(
   projection: ProductionProjection | null | undefined,
   rows: readonly MonthRow[],
   launchDate?: Date,
+  coordinate?: PvCoordinate,
 ) {
-  const daylightProjection = forecastMonthValue(value, date, asOf);
+  const daylightProjection = forecastMonthValue(value, date, asOf, coordinate);
   const expected = expectedProductionForMonth(date, projection, launchDate);
   if (!expected || expected <= 0) return daylightProjection;
 
@@ -1827,7 +1831,9 @@ function forecastProductionValue(
   if (performanceFactor === undefined) return daylightProjection;
 
   const pvgisProjection = expected * performanceFactor;
-  const elapsedShare = Math.min(1, Math.max(0, elapsedMonthDaylightMinutes(date, asOf) / monthDaylightMinutes(date)));
+  const elapsedShare = coordinate
+    ? Math.min(1, Math.max(0, elapsedMonthDaylightMinutes(date, asOf, coordinate) / monthDaylightMinutes(date, coordinate)))
+    : Math.min(1, Math.max(0, (asOf.getDate() - 1 + asOf.getHours() / 24) / daysInMonth(date)));
   const currentPaceWeight = Math.min(0.85, Math.max(0.2, elapsedShare));
   return daylightProjection * currentPaceWeight + pvgisProjection * (1 - currentPaceWeight);
 }
@@ -2644,6 +2650,7 @@ function App({
     () => dataState.sheetUpdatedAt ?? new Date(),
     [dataState.sheetUpdatedAt],
   );
+  const forecastCoordinate = useMemo(() => averageCoordinate(dataState.pvs), [dataState.pvs]);
 
   const forecast = useMemo(() => {
     if (dataState.projectionIssue === "invalid-history") return null;
@@ -2653,10 +2660,18 @@ function App({
       rows: monthlySourceRows,
       currency: monthlyCurrency,
       today,
-      projectMonthValue: (value, date) => forecastMonthValue(value, date, forecastAsOf),
-      projectProductionValue: (value, date) => forecastProductionValue(value, date, forecastAsOf, dataState.projection, monthlySourceRows, dataState.launchDate),
+      projectMonthValue: (value, date) => forecastMonthValue(value, date, forecastAsOf, forecastCoordinate),
+      projectProductionValue: (value, date) => forecastProductionValue(
+        value,
+        date,
+        forecastAsOf,
+        dataState.projection,
+        monthlySourceRows,
+        dataState.launchDate,
+        forecastCoordinate,
+      ),
     });
-  }, [dataState.launchDate, dataState.projection, dataState.projectionIssue, dataState.sheetUpdatedAt, monthlyCurrency, monthlySourceRows]);
+  }, [dataState.launchDate, dataState.projection, dataState.projectionIssue, dataState.sheetUpdatedAt, forecastCoordinate, monthlyCurrency, monthlySourceRows]);
 
   const commercialEndRecovery = useMemo(() => {
     if (!payback || !dataState.commercialDate || dataState.projectionIssue === "invalid-history") return null;
@@ -11382,6 +11397,14 @@ function Th({
       </span>
     </th>
   );
+}
+
+if (APP_MODE === "ha" && API_URL && RUNTIME_ACCESS_TOKEN) {
+  configureDashboardAccess({
+    apiUrl: API_URL,
+    token: RUNTIME_ACCESS_TOKEN,
+    tokenKind: "ingest",
+  });
 }
 
 createRoot(document.getElementById("root")!).render(

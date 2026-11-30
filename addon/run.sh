@@ -2,4 +2,6 @@
 
 set -e
 
-python3 -m solaroid.main
+export SOLAROID_DASHBOARD_PORT="$(bashio::app.ingress_port)"
+
+exec python3 -m solaroid.main
