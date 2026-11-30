@@ -1,5 +1,5 @@
 ---
 # https://developers.home-assistant.io/docs/add-ons/repository#repository-configuration
-url: https://github.com/BR0kEN-/solaroid
+url: https://github.com/Firstvector/solaroid
 name: "Solaroid"
 maintainer: Sergii Bondarenko <sb@firstvector.org>

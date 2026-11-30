@@ -1,0 +1,42 @@
+name: Build Solaroid addon image
+description: Build or publish one architecture of the Solaroid Home Assistant addon
+
+inputs:
+  arch:
+    description: Home Assistant architecture
+    required: true
+  image:
+    description: Architecture-specific image name without tag
+    required: true
+  token:
+    description: GitHub token used for GHCR publishing
+    required: true
+  version:
+    description: Addon version and image tag
+    required: true
+  push:
+    description: Publish the built image
+    required: false
+    default: "false"
+  skip-existing:
+    description: Existing immutable version tag to preserve
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Build addon image
+      uses: home-assistant/builder/actions/build-image@7412f0023ea9b6e58e8bb5059f1660f51376f49a # 2026.09.0
+      with:
+        arch: ${{ inputs.arch }}
+        container-registry-password: ${{ inputs.token }}
+        context: .
+        file: addon/Dockerfile
+        image: ${{ inputs.image }}
+        image-tags: |
+          ${{ inputs.version }}
+          latest
+        push: ${{ inputs.push }}
+        skip-existing: ${{ inputs.skip-existing }}
+        version: ${{ inputs.version }}

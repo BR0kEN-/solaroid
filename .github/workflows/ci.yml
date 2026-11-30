@@ -7,6 +7,18 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ADDON_IMAGE: solaroid
+  ADDON_ARCHITECTURES: '["amd64", "aarch64"]'
+  ADDON_REGISTRY_PREFIX: ghcr.io/firstvector
+
 jobs:
   ci:
     runs-on: ubuntu-latest
@@ -36,3 +48,96 @@ jobs:
       - run: make i
 
       - run: make ci
+
+  image-init:
+    name: Initialize addon image
+    needs: ci
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Read addon version
+        id: version
+        run: |
+          version="$(sed -nE 's/^version:[[:space:]]*"?([^"[:space:]]+)"?.*/\1/p' addon/config.yaml)"
+          test -n "${version}"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+      - name: Prepare multi-arch matrix
+        id: matrix
+        uses: home-assistant/builder/actions/prepare-multi-arch-matrix@7412f0023ea9b6e58e8bb5059f1660f51376f49a # 2026.09.0
+        with:
+          architectures: ${{ env.ADDON_ARCHITECTURES }}
+          image-name: ${{ env.ADDON_IMAGE }}
+          registry-prefix: ${{ env.ADDON_REGISTRY_PREFIX }}
+
+  image-check:
+    name: Check addon image
+    if: github.event_name == 'pull_request'
+    needs: image-init
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build amd64 image
+        uses: ./.github/actions/build-addon
+        with:
+          arch: amd64
+          image: ${{ env.ADDON_REGISTRY_PREFIX }}/amd64-${{ env.ADDON_IMAGE }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          version: ${{ needs.image-init.outputs.version }}
+
+  image-build:
+    name: Build ${{ matrix.arch }} addon image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: image-init
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.image-init.outputs.matrix) }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build and publish image
+        uses: ./.github/actions/build-addon
+        with:
+          arch: ${{ matrix.arch }}
+          image: ${{ matrix.image }}
+          push: "true"
+          skip-existing: ${{ needs.image-init.outputs.version }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          version: ${{ needs.image-init.outputs.version }}
+
+  image-manifest:
+    name: Publish addon manifest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [image-init, image-build]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      packages: write
+
+    steps:
+      - name: Publish multi-arch manifest
+        uses: home-assistant/builder/actions/publish-multi-arch-manifest@7412f0023ea9b6e58e8bb5059f1660f51376f49a # 2026.09.0
+        with:
+          architectures: ${{ env.ADDON_ARCHITECTURES }}
+          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
+          image-name: ${{ env.ADDON_IMAGE }}
+          image-tags: |
+            ${{ needs.image-init.outputs.version }}
+            latest
+          registry-prefix: ${{ env.ADDON_REGISTRY_PREFIX }}
+          skip-existing: ${{ needs.image-init.outputs.version }}

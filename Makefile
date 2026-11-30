@@ -1,4 +1,4 @@
-.PHONY: pytest
+.PHONY: pytest nodetest dashboard-build-ha addon-image addon-version-check
 
 venv:
 	python3 -m venv .venv
@@ -11,8 +11,16 @@ i:
 pytest:
 	pytest addon/tests -vvv --cov-report term
 
-nodetest:
-	cd dashboard && npm test
+dashboard-build-ha:
+	cd dashboard && VITE_SUPABASE_URL= VITE_SUPABASE_ANON_KEY= npm run build:ha
+
+nodetest: dashboard-build-ha
+
+addon-version-check:
+	python3 -c 'import pathlib, re, tomllib; config = pathlib.Path("addon/config.yaml").read_text(); addon = re.search(r"^version:\s*([^\s]+)", config, re.MULTILINE).group(1).strip("\""); package = tomllib.loads(pathlib.Path("addon/pyproject.toml").read_text())["project"]["version"]; assert addon == package, f"addon/config.yaml ({addon}) != addon/pyproject.toml ({package})"'
+
+addon-image: addon-version-check
+	docker build --build-arg BUILD_ARCH=$$(uname -m | sed -e 's/x86_64/amd64/' -e 's/arm64/aarch64/') --build-arg BUILD_VERSION=$$(python3 -c 'import tomllib; print(tomllib.load(open("addon/pyproject.toml", "rb"))["project"]["version"])') -f addon/Dockerfile -t solaroid-addon:local .
 
 denocheck:
 	cd supabase/functions/ingest && deno check index.ts
@@ -36,4 +44,4 @@ denotest:
 workercheck:
 	cd cloudflare/email-worker && npm run check
 
-ci: pytest nodetest denocheck denotest workercheck
+ci: pytest nodetest addon-version-check denocheck denotest workercheck

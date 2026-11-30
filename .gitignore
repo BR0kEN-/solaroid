@@ -3,6 +3,7 @@
 !*/
 
 !/.editorconfig
+!/.dockerignore
 !/.gitignore
 !/Makefile
 !/PRODUCT.md
@@ -10,6 +11,7 @@
 !/repository.yaml
 
 !.github/workflows/*.yml
+!.github/actions/**/*.yml
 
 !addon/Dockerfile
 !addon/config.yaml
@@ -47,6 +49,7 @@
 **/.DS_Store
 /.idea/
 /addon/src/*.egg-info/
+/addon/dashboard/
 /cloudflare/email-worker/.dev.vars
 /cloudflare/email-worker/node_modules/
 /dashboard/dist/
