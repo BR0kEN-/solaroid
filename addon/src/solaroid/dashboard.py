@@ -93,7 +93,8 @@ class DashboardRequestHandler(SimpleHTTPRequestHandler):
 
     def end_headers(self) -> None:
         request_path = self._request_path()
-        if request_path in NO_STORE_PATHS:
+        served_path = Path(self.translate_path(request_path))
+        if request_path in NO_STORE_PATHS or served_path.name in {INDEX_FILENAME, RUNTIME_CONFIG_FILENAME}:
             self.send_header("Cache-Control", NO_STORE_CACHE_CONTROL)
         elif request_path.startswith(ASSETS_PATH_PREFIX):
             self.send_header("Cache-Control", IMMUTABLE_CACHE_CONTROL)

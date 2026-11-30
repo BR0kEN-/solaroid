@@ -1833,7 +1833,9 @@ function forecastProductionValue(
   const pvgisProjection = expected * performanceFactor;
   const elapsedShare = coordinate
     ? Math.min(1, Math.max(0, elapsedMonthDaylightMinutes(date, asOf, coordinate) / monthDaylightMinutes(date, coordinate)))
-    : Math.min(1, Math.max(0, (asOf.getDate() - 1 + asOf.getHours() / 24) / daysInMonth(date)));
+    : !sameMonth(date, asOf)
+      ? 1
+      : Math.min(1, Math.max(0, (asOf.getDate() - 1 + asOf.getHours() / 24) / daysInMonth(date)));
   const currentPaceWeight = Math.min(0.85, Math.max(0.2, elapsedShare));
   return daylightProjection * currentPaceWeight + pvgisProjection * (1 - currentPaceWeight);
 }
