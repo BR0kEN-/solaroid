@@ -670,7 +670,7 @@ Do not run local Supabase tests unless the user asks. The user normally applies 
 
 ## Home Assistant
 
-1. [![Install](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FBR0kEN-%2Fsolaroid)
+1. [![Install](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FFirstvector%2Fsolaroid)
 2. Install `Solaroid` addon.
 3. Turn on `Autoupdate` & `Watchdog`.
 4. Configure.
@@ -735,8 +735,10 @@ Dashboard and Python changes roll out together as one prebuilt add-on image. Gen
 Pull requests run the complete CI suite and build the amd64 image without publishing it. A push to `main` builds native amd64 and aarch64 images with the current Home Assistant builder actions, signs them with GitHub OIDC, and publishes a signed multi-arch manifest to:
 
 ```text
-ghcr.io/br0ken-/solaroid:VERSION
+ghcr.io/firstvector/solaroid:VERSION
 ```
+
+The repository and image share the `Firstvector` organization, so publishing uses the workflow's short-lived `GITHUB_TOKEN`; no personal registry token is required. After the first successful publish, make the `solaroid` package public in the `Firstvector` organization so Home Assistant can pull it without registry credentials.
 
 `addon/config.yaml` uses the same version as the GHCR tag. Keep it equal to `addon/pyproject.toml`; CI checks this. Bump both before merging an add-on release. The workflow treats existing version tags as immutable: rerunning CI with an already-published version rebuilds for validation but does not replace the image.
 

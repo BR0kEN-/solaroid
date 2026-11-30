@@ -348,8 +348,10 @@ describe('capacity-aware production projection', () => {
 })
 
 function projectionMonth(date: string, production: number): MonthRow {
+  const [year, month] = date.split('-')
+
   return {
-    month: new Intl.DateTimeFormat('en-GB', { month: '2-digit', year: 'numeric' }).format(new Date(`${date}T00:00:00`)),
+    month: `${month}.${year}`,
     date: new Date(`${date}T00:00:00`),
     production,
     exportDay: 0,

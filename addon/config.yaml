@@ -1,5 +1,5 @@
 ---
-url: https://github.com/BR0kEN-/solaroid
+url: https://github.com/Firstvector/solaroid
 name: Solaroid
 slug: solaroid
 version: 0.1.27
@@ -8,7 +8,7 @@ init: false
 arch:
   - aarch64
   - amd64
-image: ghcr.io/br0ken-/solaroid
+image: ghcr.io/firstvector/solaroid
 homeassistant_api: true
 ingress: true
 ingress_port: 8099

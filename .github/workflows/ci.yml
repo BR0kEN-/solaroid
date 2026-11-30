@@ -17,7 +17,7 @@ concurrency:
 env:
   ADDON_IMAGE: solaroid
   ADDON_ARCHITECTURES: '["amd64", "aarch64"]'
-  ADDON_REGISTRY_PREFIX: ghcr.io/br0ken-
+  ADDON_REGISTRY_PREFIX: ghcr.io/firstvector
 
 jobs:
   ci:
