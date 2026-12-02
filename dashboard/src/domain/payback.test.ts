@@ -293,6 +293,46 @@ describe('payback', () => {
     expect(dateKey(result.details?.commercialStartDate)).toBe('2026-06-01')
   })
 
+  it('projects non-commercial recovery from self-consumption only', () => {
+    const rows = [{
+      ...month(0, '2026-12-01', 45.5),
+      exportPrice: 0,
+      exportPriceDay: 0,
+      exportPriceNight: 0,
+      isCommercial: false,
+    }]
+    const launchDate = new Date('2026-10-17T00:00:00')
+    const payback = calculatePayback({
+      rows,
+      investmentUsd: 6_000,
+      currency: 'UAH',
+      launchUsdRate: 45.5,
+      launchDate,
+      today: new Date('2026-12-02T00:00:00'),
+    })
+
+    expect(payback).not.toBeNull()
+
+    const result = calculateCommercialEndRecovery({
+      rows,
+      payback: payback!,
+      currency: 'UAH',
+      launchDate,
+      endDate: new Date('2030-01-01T00:00:00'),
+      projection: {
+        monthlyKwh: Array.from({ length: 12 }, () => 1_000),
+        dailyKwh: Array.from({ length: 12 }, () => 1),
+      },
+      today: new Date('2026-12-02T00:00:00'),
+    })
+
+    expect(result.roiDate).not.toBeNull()
+    expect(result.details?.commercialStartDate).toBeUndefined()
+    expect(result.details?.commercialEndDate).toBeUndefined()
+    expect(result.details?.annualConsumption.totalValue).toBeGreaterThan(0)
+    expect(result.details?.annualSurplus.value).toBe(0)
+  })
+
   it('calculates annual commercial recovery as PVGIS surplus plus self-consumption savings', () => {
     const rows = [{ ...month(0, '2026-01-01'), exportPrice: 5.15, exportPriceDay: 5.15 }]
     const payback = calculatePayback({
