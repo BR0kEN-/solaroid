@@ -489,6 +489,26 @@ function hasElectricHeatingTier(tariff: Tariff) {
   )
 }
 
+export function electricHeatingSeasonThreshold(date: Date, threshold?: number) {
+  if (!threshold || threshold <= 0) return undefined
+  return date.getMonth() >= 9 || date.getMonth() <= 3 ? threshold : undefined
+}
+
+export function projectedMonthTariff(tariff: Tariff, date: Date, heatingThreshold?: number): Tariff {
+  const electricHeatingThresholdKwh = electricHeatingSeasonThreshold(
+    date,
+    heatingThreshold ?? tariff.electricHeatingThresholdKwh,
+  )
+  const divisor = electricHeatingThresholdKwh ? ELECTRIC_HEATING_REGULAR_PRICE_MULTIPLIER : 1
+
+  return {
+    ...tariff,
+    importDay: regularImportDayPrice(tariff) / divisor,
+    importNight: regularImportNightPrice(tariff) / divisor,
+    electricHeatingThresholdKwh,
+  }
+}
+
 export function regularImportDayPrice(tariff: Tariff) {
   return hasElectricHeatingTier(tariff) ? tariff.importDay * ELECTRIC_HEATING_REGULAR_PRICE_MULTIPLIER : tariff.importDay
 }
@@ -625,6 +645,56 @@ export function weightedImportPrice(row: EnergySnapshot, tariff: Tariff) {
 
 export function selfConsumed(row: EnergySnapshot) {
   return Math.max(0, row.production - exportTotal(row))
+}
+
+export interface ProjectedSolarSelfConsumption {
+  readonly dayKwh: number
+  readonly nightKwh: number
+  readonly totalKwh: number
+  readonly source: 'history' | 'upper-bound'
+}
+
+export function projectSolarSelfConsumption(
+  productionKwh: number,
+  consumedDay: number,
+  consumedNight: number,
+  history: readonly EnergySnapshot[],
+): ProjectedSolarSelfConsumption {
+  let production = 0
+  let solarDay = 0
+  let solarNight = 0
+
+  for (const row of history) {
+    if (row.production <= 0) continue
+    const day = Math.max(0, row.consumedDay - row.importDay)
+    const night = Math.max(0, row.consumedNight - row.importNight)
+    const measured = day + night
+    const onsite = Math.min(row.production, selfConsumed(row), consumedTotal(row), measured)
+    const scale = measured > 0 ? onsite / measured : 0
+    production += row.production
+    solarDay += day * scale
+    solarNight += night * scale
+  }
+
+  const consumed = Math.max(0, consumedDay) + Math.max(0, consumedNight)
+  const measured = solarDay + solarNight
+  const share = production > 0 ? measured / production : 1
+  const dayShare = measured > 0 ? solarDay / measured : consumed > 0 ? consumedDay / consumed : 0
+  const available = Math.max(0, productionKwh) * share
+  const dayKwh = Math.min(Math.max(0, consumedDay), available * dayShare)
+  const nightKwh = Math.min(Math.max(0, consumedNight), available * (1 - dayShare))
+
+  return { dayKwh, nightKwh, totalKwh: dayKwh + nightKwh, source: production > 0 ? 'history' : 'upper-bound' }
+}
+
+export function avoidedImportCost(
+  consumedDay: number,
+  consumedNight: number,
+  solar: ProjectedSolarSelfConsumption,
+  tariff: Tariff,
+) {
+  return importEnergyCost(consumedDay, consumedNight, tariff)
+    - importEnergyCost(Math.max(0, consumedDay - solar.dayKwh), Math.max(0, consumedNight - solar.nightKwh), tariff)
 }
 
 export function selfConsumptionSavings(row: EnergySnapshot, tariff: Tariff) {

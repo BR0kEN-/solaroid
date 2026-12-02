@@ -43,6 +43,17 @@ const greenTariffReport = {
 }
 
 describe('Supabase data mapping', () => {
+  it('retains the plant heating threshold even when all rows are outside heating season', () => {
+    const loaded = toLoadedPlant({
+      plant: { ...plant, electric_heating_import_threshold_kwh: 2_000 },
+      months: [month('2026-09-01')],
+      days: [],
+      tariffs: [{ ...tariff, date: '2026-09-01' }],
+    })
+    expect(loaded.electricHeatingThresholdKwh).toBe(2_000)
+    expect(loaded.rows[0].electricHeatingThresholdKwh).toBeUndefined()
+  })
+
   it('maps a missing commercial date to a non-commercial plant', () => {
     const loaded = toLoadedPlant({
       plant: { ...plant, commercial_date: null },

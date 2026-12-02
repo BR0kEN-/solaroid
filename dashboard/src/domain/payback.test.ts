@@ -80,6 +80,207 @@ function calculatePayback({
   })
 }
 
+function nonCommercialForecast(overrides: Partial<Parameters<typeof calculateCommercialEndRecovery>[0]> = {}) {
+  const rows = [{ ...month(0), exportPrice: 0, exportPriceDay: 0, isCommercial: false }]
+  const launchDate = new Date('2026-01-01T00:00:00')
+  return calculateCommercialEndRecovery({
+    rows,
+    payback: calculatePayback({ rows, investmentUsd: 400, launchUsdRate: 1, currency: 'UAH', launchDate })!,
+    currency: 'UAH',
+    launchDate,
+    today: launchDate,
+    endDate: new Date('2030-01-01T00:00:00'),
+    projection: { monthlyKwh: Array(12).fill(10), dailyKwh: Array(12).fill(1 / 3) },
+    ...overrides,
+  })
+}
+
+describe('non-commercial recovery regressions', () => {
+  it('cannot recover more than a year of bounded solar savings from 120 kWh', () => {
+    const result = nonCommercialForecast()
+    expect(result.details?.annualProduction.kwh).toBe(120)
+    expect(result.details?.selfConsumptionSource).toBe('upper-bound')
+    const payoffDays = daysBetween(new Date('2026-01-01T00:00:00'), result.roiDate!)
+    // 120 kWh at the assumed 2:1 day/night split is UAH 400, not UAH 56,666.67.
+    expect(payoffDays).toBeGreaterThanOrEqual(365)
+    expect(payoffDays).toBeLessThanOrEqual(366)
+  })
+
+  it('does not forecast recovery with zero installed generation', () => {
+    const result = nonCommercialForecast({ projection: { monthlyKwh: Array(12).fill(0), dailyKwh: Array(12).fill(0) } })
+    expect(result.roiDate).toBeNull()
+    expect(result.details?.annualProduction.kwh).toBe(0)
+  })
+
+  it('projects measured onsite use rather than assigning value to exported generation', () => {
+    const result = nonCommercialForecast({ rows: [{
+      ...month(0), production: 100, exportDay: 80, consumedDay: 80, consumedNight: 20,
+      importDay: 60, importNight: 20, exportPriceDay: 0, isCommercial: false,
+    }] })
+    expect(result.details?.selfConsumptionSource).toBe('history')
+    expect(result.roiDate!.getFullYear()).toBeGreaterThanOrEqual(2030)
+  })
+
+  it.each([false, true])('uses completed export-only history without inventing savings, partial current row: %s', (hasPartialCurrentRow) => {
+    const completed = { ...month(0), production: 100, exportDay: 100, exportPriceDay: 0, isCommercial: false }
+    const partial = { ...month(0, '2026-02-01'), production: 100, consumedDay: 100, exportPriceDay: 0, isCommercial: false }
+    const result = nonCommercialForecast({
+      rows: hasPartialCurrentRow ? [completed, partial] : [completed],
+      today: new Date('2026-02-10T00:00:00'),
+    })
+    expect(result.details?.annualConsumption.source).toBe('default-assumption')
+    expect(result.details?.selfConsumptionSource).toBe('history')
+    expect(result.roiDate).toBeNull()
+  })
+
+  it('keeps latest zero capacity after an earlier productive stage', () => {
+    const result = nonCommercialForecast({
+      rows: [{ ...month(100, '2025-12-01'), production: 100 }],
+      launchDate: new Date('2025-12-01T00:00:00'),
+      projection: {
+        monthlyKwh: Array(12).fill(0), dailyKwh: Array(12).fill(0),
+        periods: [
+          { effectiveDate: new Date('2025-12-01T00:00:00'), modules: 1, capacityKwp: 1, monthlyKwh: Array(12).fill(100), dailyKwh: Array(12).fill(100 / 30) },
+          { effectiveDate: new Date('2026-01-01T00:00:00'), modules: 0, capacityKwp: 0, monthlyKwh: Array(12).fill(0), dailyKwh: Array(12).fill(0) },
+        ],
+      },
+    })
+    expect(result.details?.annualProduction.kwh).toBe(0)
+    expect(result.roiDate).toBeNull()
+  })
+
+  it('forecasts plants commissioned after 2030 independently of the commercial cutoff', () => {
+    const launchDate = new Date('2031-01-01T00:00:00')
+    const result = nonCommercialForecast({ rows: [{ ...month(0, '2031-01-01'), exportPriceDay: 0 }], launchDate, today: launchDate })
+    expect(result.details).not.toBeNull()
+    expect(result.roiDate!.getFullYear()).toBe(2032)
+    expect(result.roiPhase).toBeNull()
+    expect(result.details?.commercialEndDate).toBeUndefined()
+  })
+
+  it('uses a horizon relative to today, including dates beyond the old fixed horizon', () => {
+    const today = new Date('2091-01-01T00:00:00')
+    const result = nonCommercialForecast({ rows: [{ ...month(0, '2091-01-01'), exportPriceDay: 0 }], today })
+    expect(result.roiDate!.getFullYear()).toBe(2092)
+  })
+
+  it('applies seasonal thresholds to both forecast months and annual details', () => {
+    const launchDate = new Date('2026-05-01T00:00:00')
+    const input = {
+      rows: [{ ...month(0, '2026-05-01'), exportPriceDay: 0 }],
+      launchDate,
+      today: launchDate,
+      electricHeatingThresholdKwh: 2_000,
+      projection: { monthlyKwh: Array(12).fill(1_000), dailyKwh: Array(12).fill(100 / 3) },
+    }
+    const fromWinter = nonCommercialForecast({ ...input, tariffRows: [{ ...month(0, '2026-04-01'), importPriceDay: 2.64, importPriceNight: 1.32, electricHeatingThresholdKwh: 2_000 }] })
+    const fromSummer = nonCommercialForecast({ ...input, tariffRows: [{ ...month(0, '2026-09-01'), importPriceDay: 4.32, importPriceNight: 2.16 }] })
+    expect(dateKey(fromWinter.roiDate)).toBe(dateKey(fromSummer.roiDate))
+    const annualHouseholdCost = 7 * (17_000 / 12) * 2.2 + 5 * (17_000 / 12) * 3.6
+    expect(fromWinter.details?.annualConsumption.totalValue).toBeCloseTo(annualHouseholdCost)
+    expect(fromSummer.details?.annualConsumption.totalValue).toBeCloseTo(annualHouseholdCost)
+  })
+
+  it.each([undefined, new Date('2026-01-01T00:00:00')])('keeps closed ROI without a current snapshot, commercial date %s', (commercialDate) => {
+    const rows = [month(123)]
+    const launchDate = new Date('2026-01-01T00:00:00')
+    const input = {
+      rows, launchDate, commercialDate,
+      today: new Date('2026-02-01T00:00:00'),
+      payback: calculatePayback({ rows, investmentUsd: 100, launchUsdRate: 1, currency: 'UAH', launchDate })!,
+    }
+    const absent = nonCommercialForecast(input)
+    const present = nonCommercialForecast({ ...input, currentMonthForecast: { date: new Date('2026-02-01T00:00:00'), recovery: 0 } })
+    expect(dateKey(absent.roiDate)).toBe('2026-01-27')
+    expect(dateKey(present.roiDate)).toBe('2026-01-27')
+  })
+
+  it('does not create recovered savings for missing historical months', () => {
+    const result = nonCommercialForecast({
+      rows: [month(0, '2026-12-01')],
+      today: new Date('2026-12-01T00:00:00'),
+    })
+    expect(result.roiDate! >= new Date('2027-11-01T00:00:00')).toBe(true)
+  })
+
+  it('does not replace a recorded zero-consumption year with the default demand assumption', () => {
+    const rows = Array.from({ length: 12 }, (_, index) => ({ ...month(0, `2025-${String(index + 1).padStart(2, '0')}-01`), production: 10 }))
+    const result = nonCommercialForecast({ rows, launchDate: new Date('2025-01-01T00:00:00') })
+    expect(result.details?.annualConsumption.totalKwh).toBe(0)
+    expect(result.details?.annualConsumption.source).toBe('all-time-data')
+    expect(result.roiDate).toBeNull()
+  })
+
+  it.each(['2026-01-15', '2026-01-20'])('uses recorded zero demand on the actual anniversary at %s', (today) => {
+    const rows = Array.from({ length: 12 }, (_, index) => ({ ...month(0, `2025-${String(index + 1).padStart(2, '0')}-01`), production: 10 }))
+    const result = nonCommercialForecast({
+      rows,
+      launchDate: new Date('2025-01-15T00:00:00'),
+      today: new Date(`${today}T00:00:00`),
+    })
+    expect(result.details?.annualConsumption.source).toBe('all-time-data')
+    expect(result.details?.annualConsumption.totalKwh).toBe(0)
+    expect(result.roiDate).toBeNull()
+  })
+
+  it('keeps the demand fallback before 365 active days', () => {
+    const result = nonCommercialForecast({
+      rows: [month(0, '2025-12-01')],
+      launchDate: new Date('2025-01-15T00:00:00'),
+      today: new Date('2026-01-14T00:00:00'),
+    })
+    expect(result.details?.annualConsumption.source).toBe('default-assumption')
+    expect(result.details?.annualConsumption.totalKwh).toBe(17_000)
+  })
+
+  it('annualizes completed months over their matching period, not the current partial month', () => {
+    const completed = Array.from({ length: 12 }, (_, index) => ({
+      ...month(0, `2025-${String(index + 1).padStart(2, '0')}-01`),
+      production: 10, consumedDay: 100, consumedNight: 50,
+    }))
+    const rows = [...completed, { ...month(0), production: 99_999, consumedDay: 99_999, consumedNight: 99_999 }]
+    const common = { rows, launchDate: new Date('2025-01-15T00:00:00'), projection: null }
+    const midMonth = nonCommercialForecast({ ...common, today: new Date('2026-01-20T00:00:00') })
+    const endOfMonth = nonCommercialForecast({ ...common, today: new Date('2026-01-31T00:00:00') })
+    const completedDays = daysBetween(common.launchDate, new Date('2026-01-01T00:00:00'))
+    expect(completedDays).toBe(351)
+    expect(midMonth.details?.annualConsumption.dayKwh).toBeCloseTo(1_200 / completedDays * 365)
+    expect(midMonth.details?.annualConsumption.nightKwh).toBeCloseTo(600 / completedDays * 365)
+    expect(midMonth.details?.annualProduction.source).toBe('all-time-data')
+    expect(midMonth.details?.annualProduction.kwh).toBeCloseTo(120 / completedDays * 365)
+    expect(endOfMonth.details?.annualConsumption).toEqual(midMonth.details?.annualConsumption)
+    expect(endOfMonth.details?.annualProduction).toEqual(midMonth.details?.annualProduction)
+  })
+
+  it('does not leak repriced tariffs from the scenario row into future months', () => {
+    const actual = { ...month(0), production: 100, consumedDay: 100, consumedNight: 0, exportPriceDay: 0 }
+    const result = nonCommercialForecast({
+      rows: [{ ...actual, importPriceDay: 8 }],
+      tariffRows: [actual],
+      payback: calculatePayback({ rows: [actual], investmentUsd: 1_000, launchUsdRate: 1, currency: 'UAH' })!,
+      projection: { monthlyKwh: Array(12).fill(100), dailyKwh: Array(12).fill(10 / 3) },
+      tariffOverrides: new Map([['2026-01', { tariff: { importDay: 8, importNight: 2, export: 0, exportNight: 0, exportTaxes: [] }, usdRate: 50 }]]),
+    })
+    expect(dateKey(result.roiDate)).toBe('2026-02-15')
+  })
+
+  it('converts non-commercial savings to USD with the source month rate', () => {
+    const rows = [{ ...month(0), production: 100, consumedDay: 100, consumedNight: 0, exportPriceDay: 0 }]
+    const projection = { monthlyKwh: Array(12).fill(100), dailyKwh: Array(12).fill(10 / 3) }
+    const uah = nonCommercialForecast({ rows, projection })
+    const usdPayback = calculatePayback({ rows, investmentUsd: 8, launchUsdRate: 50, currency: 'USD' })!
+    const usd = nonCommercialForecast({ rows, projection, currency: 'USD', payback: usdPayback })
+    expect(dateKey(usd.roiDate)).toBe(dateKey(uah.roiDate))
+
+    const overridden = nonCommercialForecast({
+      rows, projection, currency: 'USD', payback: { ...usdPayback, investment: 12 },
+      tariffOverrides: new Map([['2026-01', { tariff: { importDay: 4, importNight: 2, export: 0, exportNight: 0, exportTaxes: [] }, usdRate: 100 }]]),
+    })
+    // January saves USD 4 at rate 100; February saves USD 8 at baseline rate 50.
+    expect(dateKey(overridden.roiDate)).toBe('2026-03-01')
+  })
+})
+
 describe('date durations', () => {
   it('calculates full months and days between dates', () => {
     expect(fullDurationBetween(new Date('2026-01-15T00:00:00'), new Date('2027-03-20T00:00:00'))).toEqual({ months: 14, days: 5 })
@@ -244,8 +445,11 @@ describe('payback', () => {
       today: new Date('2026-07-01T00:00:00'),
     })
 
-    expect(result.recovered).toBeCloseTo(255_472.22)
-    expect(result.progress).toBeCloseTo(25.55)
+    const actualRecovery = rows.reduce((sum, row) => sum + row.electricitySavings, 0)
+    // These rows record zero household consumption: only future surplus earns recovery.
+    const futureRecovery = 42 * (12_000 / 12) * 5
+    expect(result.recovered).toBeCloseTo(actualRecovery + futureRecovery)
+    expect(result.progress).toBeCloseTo((actualRecovery + futureRecovery) / 1_000_000 * 100)
     expect(result.details?.annualProduction).toEqual({
       kwh: 12_000,
       source: 'pvgis-adjusted',
@@ -282,8 +486,10 @@ describe('payback', () => {
       today: new Date('2026-07-01T00:00:00'),
     })
 
-    expect(result.recovered).toBeCloseTo(306_972.22)
-    expect(result.progress).toBeCloseTo(30.70)
+    const annualRecovery = (22_800 - 17_000) * 5 + 17_000 * ((2 / 3) * 4 + (1 / 3) * 2)
+    const expectedRecovery = 1_900 + 42 * annualRecovery / 12
+    expect(result.recovered).toBeCloseTo(expectedRecovery)
+    expect(result.progress).toBeCloseTo(expectedRecovery / 1_000_000 * 100)
     expect(result.details?.annualProduction).toEqual({
       kwh: 22_800,
       source: 'pvgis-adjusted',

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   balance,
+  avoidedImportCost,
   capacityAdjustedProductionSurplus,
   capacityDeltaPct,
   commercialBalance,
@@ -10,6 +11,7 @@ import {
   expectedProductionForDay,
   expectedProductionForMonth,
   expectedProductionForRow,
+  electricHeatingSeasonThreshold,
   exportPayout,
   exportTaxRate,
   greenTariffReceiptReconciliation,
@@ -26,6 +28,8 @@ import {
   productionProjectionPeriodAt,
   productionProjectionTransitionsForSpending,
   projectConsumptionWithoutPlant,
+  projectedMonthTariff,
+  projectSolarSelfConsumption,
   productionYieldKwhPerKwp,
   reconciliationValue,
   repriceMonthRow,
@@ -73,6 +77,83 @@ const spendings: readonly PlantSpending[] = [
   { id: 1, date: new Date('2026-08-20T00:00:00'), type: 'damage_replacement', amountUsd: 2_000 },
   { id: 2, date: new Date('2026-10-01T00:00:00'), type: 'improvement', amountUsd: 500 },
 ]
+
+describe('projected self-consumption', () => {
+  it('preserves measured day/night onsite-use ratios rather than valuing all consumption', () => {
+    const solar = projectSolarSelfConsumption(100, 80, 20, [row])
+    expect(solar.dayKwh).toBeCloseTo(60)
+    expect(solar.nightKwh).toBeCloseTo(10)
+    expect(solar.totalKwh).toBeCloseTo(70)
+    expect(solar.source).toBe('history')
+    expect(avoidedImportCost(80, 20, solar, tariff)).toBeCloseTo(280.8)
+  })
+
+  it('bounds onsite use by generation, exports, and each consumption zone', () => {
+    const exported = projectSolarSelfConsumption(100, 80, 20, [{ ...row, exportDay: 99 }])
+    expect(exported.totalKwh).toBeCloseTo(1)
+    const capped = projectSolarSelfConsumption(1_000, 5, 5, [row])
+    expect(capped.dayKwh).toBe(5)
+    expect(capped.nightKwh).toBe(5)
+    expect(capped.totalKwh).toBe(10)
+    expect(projectSolarSelfConsumption(0, 80, 20, [row]).totalKwh).toBe(0)
+    expect(projectSolarSelfConsumption(100, 0, 0, [row]).totalKwh).toBe(0)
+  })
+
+  it('does not invent onsite use when measured generation is fully exported', () => {
+    const solar = projectSolarSelfConsumption(100, 80, 20, [{ ...row, exportDay: 100, importDay: 80, importNight: 20 }])
+    expect(solar.totalKwh).toBe(0)
+    expect(solar.source).toBe('history')
+  })
+
+  it('keeps export-only months with zero consumption in the production denominator', () => {
+    const exportOnly = { ...row, consumedDay: 0, consumedNight: 0, importDay: 0, importNight: 0, exportDay: 100 }
+    const solar = projectSolarSelfConsumption(100, 80, 20, [row, exportOnly])
+    expect(solar.dayKwh).toBeCloseTo(30)
+    expect(solar.nightKwh).toBeCloseTo(5)
+    expect(solar.totalKwh).toBeCloseTo(35)
+    expect(solar.source).toBe('history')
+  })
+
+  it('treats recorded zero consumption as measured zero onsite use, not missing history', () => {
+    const exportOnly = { ...row, consumedDay: 0, consumedNight: 0, importDay: 0, importNight: 0, exportDay: 100 }
+    const solar = projectSolarSelfConsumption(100, 80, 20, [exportOnly])
+    expect(solar.totalKwh).toBe(0)
+    expect(solar.source).toBe('history')
+  })
+
+  it('labels missing history as an upper bound and caps it by available production', () => {
+    const solar = projectSolarSelfConsumption(10, 100, 50, [])
+    expect(solar.totalKwh).toBeCloseTo(10)
+    expect(solar.source).toBe('upper-bound')
+    expect(avoidedImportCost(100, 50, solar, { ...tariff, importDay: 4, importNight: 2 })).toBeCloseTo(100 / 3)
+  })
+
+  it('values avoided import using both bills across the heating threshold', () => {
+    const solar = projectSolarSelfConsumption(500, 2_500, 0, [])
+    expect(avoidedImportCost(2_500, 0, solar, electricHeatingTariff)).toBeCloseTo(500 * 4.32)
+  })
+})
+
+describe('projected heating season', () => {
+  it('keeps October-April eligibility independent of the source tariff month', () => {
+    expect(electricHeatingSeasonThreshold(new Date(2027, 3, 1), 2_000)).toBe(2_000)
+    expect(electricHeatingSeasonThreshold(new Date(2027, 4, 1), 2_000)).toBeUndefined()
+    expect(electricHeatingSeasonThreshold(new Date(2027, 8, 1), 2_000)).toBeUndefined()
+    expect(electricHeatingSeasonThreshold(new Date(2027, 9, 1), 2_000)).toBe(2_000)
+    const summer = projectedMonthTariff(electricHeatingTariff, new Date(2027, 4, 1), 2_000)
+    expect(summer.importDay).toBeCloseTo(4.32)
+    expect(summer.importNight).toBeCloseTo(2.16)
+    expect(summer.electricHeatingThresholdKwh).toBeUndefined()
+    const winter = projectedMonthTariff(summer, new Date(2027, 9, 1), 2_000)
+    expect(winter.importDay).toBeCloseTo(2.64)
+    expect(winter.importNight).toBeCloseTo(1.32)
+    expect(winter.electricHeatingThresholdKwh).toBe(2_000)
+  })
+
+  it('does not discount ordinary plants', () => {
+    expect(projectedMonthTariff(tariff, new Date(2027, 0, 1))).toEqual(tariff)
+  })
+})
 
 describe('plant investment', () => {
   it('adds spendings only from their month onward', () => {

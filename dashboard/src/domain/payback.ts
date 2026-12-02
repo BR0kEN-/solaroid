@@ -1,5 +1,5 @@
 import { moneyFromUah, rowRoiMoney, sumRowsRoiMoney, type Currency } from './money'
-import { importCostBreakdown, importEnergyCost, normalizedProductionPerformance, regularImportDayPrice, regularImportNightPrice, totalInvestmentMoney, totalInvestmentUsd } from './formulas'
+import { avoidedImportCost, importCostBreakdown, importEnergyCost, normalizedProductionPerformance, projectedMonthTariff, projectSolarSelfConsumption, regularImportDayPrice, regularImportNightPrice, totalInvestmentMoney, totalInvestmentUsd } from './formulas'
 import type { MonthRow, PlantSpending, ProductionProjection, Tariff } from './types'
 
 export interface PaybackResult {
@@ -44,11 +44,27 @@ export interface CommercialRecoveryDetails {
   }
   readonly commercialStartDate?: Date
   readonly commercialEndDate?: Date
+  readonly selfConsumptionSource?: 'history' | 'upper-bound'
 }
 
 interface CommercialMonthOverride {
   readonly tariff: Tariff
   readonly usdRate: number
+}
+
+interface RecoveryMonthProjection {
+  readonly rows: readonly MonthRow[]
+  readonly launchDate: Date
+  readonly commercialDate?: Date
+  readonly commercialEndDate: Date
+  readonly forecastEnd: Date
+  readonly currency: Currency
+  readonly annualProductionKwh: number
+  readonly consumption: Pick<CommercialRecoveryDetails['annualConsumption'], 'dayKwh' | 'nightKwh' | 'totalKwh'>
+  readonly tariffOverrides?: ReadonlyMap<string, CommercialMonthOverride>
+  readonly heatingThreshold?: number
+  readonly history: readonly MonthRow[]
+  readonly projection?: ProductionProjection | null
 }
 
 export interface CurrentMonthRecoveryForecast {
@@ -104,6 +120,8 @@ export function calculateCommercialEndRecovery({
   endDate,
   projection,
   tariffOverrides,
+  tariffRows = rows,
+  electricHeatingThresholdKwh,
   currentMonthForecast,
   today = new Date(),
 }: {
@@ -115,10 +133,12 @@ export function calculateCommercialEndRecovery({
   readonly endDate: Date
   readonly projection?: ProductionProjection | null
   readonly tariffOverrides?: ReadonlyMap<string, CommercialMonthOverride>
+  readonly tariffRows?: readonly MonthRow[]
+  readonly electricHeatingThresholdKwh?: number
   readonly currentMonthForecast?: CurrentMonthRecoveryForecast
   readonly today?: Date
 }): CommercialEndRecoveryResult {
-  if (!launchDate || endDate <= launchDate) {
+  if (!launchDate || (commercialDate && endDate <= launchDate)) {
     return progressResult(payback.recovered, payback.investment, null, launchDate ?? rows[0]?.date ?? new Date(), today, null)
   }
 
@@ -131,6 +151,8 @@ export function calculateCommercialEndRecovery({
     currency,
     projection,
     tariffOverrides,
+    tariffRows,
+    electricHeatingThresholdKwh,
     currentMonthForecast,
     today,
   })
@@ -145,6 +167,8 @@ function projectedRecovery({
   currency,
   projection,
   tariffOverrides,
+  tariffRows,
+  electricHeatingThresholdKwh,
   currentMonthForecast,
   today,
 }: {
@@ -156,22 +180,39 @@ function projectedRecovery({
   readonly currency: Currency
   readonly projection?: ProductionProjection | null
   readonly tariffOverrides?: ReadonlyMap<string, CommercialMonthOverride>
+  readonly tariffRows: readonly MonthRow[]
+  readonly electricHeatingThresholdKwh?: number
   readonly currentMonthForecast?: CurrentMonthRecoveryForecast
   readonly today: Date
 }): CommercialEndRecoveryResult {
-  const forecastEnd = addMonths(commercialEndDate, ROI_FORECAST_MAX_YEARS * 12)
+  const horizonStart = commercialDate ? commercialEndDate : maxDate(launchDate, today)
+  const forecastEnd = addMonths(horizonStart, ROI_FORECAST_MAX_YEARS * 12)
   const currentMonth = monthStart(today)
   const activeCurrentMonthForecast = currentMonthForecast && monthKey(currentMonthForecast.date) === monthKey(currentMonth)
     ? currentMonthForecast
     : undefined
-  const completedRows = activeCurrentMonthForecast
-    ? rows.filter((row) => row.date < currentMonth)
-    : rows
-  const basisDate = activeCurrentMonthForecast ? currentMonth : today
-  const productionBasis = annualProductionBasis(completedRows, launchDate, projection, basisDate)
-  const consumptionBasis = annualConsumptionBasis(completedRows, launchDate, basisDate)
-  const details = commercialRecoveryDetails(rows, productionBasis, consumptionBasis, commercialDate, commercialEndDate, currency)
+  const completedRows = rows.filter((row) => row.date < currentMonth)
+  const productionBasis = annualProductionBasis(completedRows, launchDate, projection, today)
+  const consumptionBasis = annualConsumptionBasis(completedRows, launchDate, today)
+  const measuredHistory = completedRows.filter((row) => row.production > 0)
+  const history = measuredHistory.length ? measuredHistory : rows.filter((row) => row.date <= today)
+  const heatingThreshold = electricHeatingThresholdKwh ?? tariffRows.find((row) => row.electricHeatingThresholdKwh)?.electricHeatingThresholdKwh
+  const details = commercialRecoveryDetails(tariffRows, productionBasis, consumptionBasis, commercialDate, commercialEndDate, currency, heatingThreshold, history)
   const rowsByMonth = new Map(rows.map((row) => [monthKey(row.date), row]))
+  const monthProjection: RecoveryMonthProjection = {
+    rows: tariffRows,
+    launchDate,
+    commercialDate,
+    commercialEndDate,
+    forecastEnd,
+    currency,
+    annualProductionKwh: productionBasis.kwh,
+    consumption: consumptionBasis,
+    tariffOverrides,
+    heatingThreshold,
+    history,
+    projection,
+  }
   let recovered = 0
   let recoveredAtCommercialEnd = 0
   let roiDate: Date | null = null
@@ -180,9 +221,9 @@ function projectedRecovery({
     const row = rowsByMonth.get(monthKey(month))
     const value = activeCurrentMonthForecast && monthKey(month) === monthKey(currentMonth)
       ? activeCurrentMonthForecast.recovery
-      : activeCurrentMonthForecast && month < currentMonth && row
-        ? rowRoiMoney(row, currency)
-        : projectedMonthRecovery(rows, month, launchDate, commercialDate, commercialEndDate, forecastEnd, currency, productionBasis.kwh, consumptionBasis.totalKwh, tariffOverrides)
+      : month < currentMonth
+        ? row ? rowRoiMoney(row, currency) : 0
+        : projectedMonthRecovery(month, monthProjection)
 
     if (month < commercialEndDate) {
       recoveredAtCommercialEnd += value
@@ -199,34 +240,49 @@ function projectedRecovery({
     recovered += value
   }
 
-  return progressResult(recoveredAtCommercialEnd, investment, roiDate, launchDate, today, details)
+  return progressResult(commercialDate ? recoveredAtCommercialEnd : sumRowsRoiMoney(rows, currency), investment, roiDate, launchDate, today, details)
 }
 
 function projectedMonthRecovery(
-  rows: readonly MonthRow[],
   month: Date,
-  launchDate: Date,
-  commercialDate: Date | undefined,
-  commercialEndDate: Date,
-  forecastEnd: Date,
-  currency: Currency,
-  annualProductionKwh: number,
-  annualConsumptionKwh: number,
-  tariffOverrides?: ReadonlyMap<string, CommercialMonthOverride>,
+  {
+    rows,
+    launchDate,
+    commercialDate,
+    commercialEndDate,
+    forecastEnd,
+    currency,
+    annualProductionKwh,
+    consumption,
+    tariffOverrides,
+    heatingThreshold,
+    history,
+    projection,
+  }: RecoveryMonthProjection,
 ) {
-  const rowsByMonth = new Map(rows.map((row) => [monthKey(row.date), row]))
   const activeShare = monthOverlapShare(month, launchDate, forecastEnd)
   if (activeShare <= 0) return 0
 
   const commercialShare = commercialDate ? monthOverlapShare(month, commercialDate, commercialEndDate) : 0
-  const row = tariffRowForMonth(rows, month, commercialShare > 0) ?? rowsByMonth.get(monthKey(month))
+  const row = tariffRowForMonth(rows, month, commercialShare > 0) ?? tariffRowForMonth(rows, month)
   if (!row) return 0
 
   const override = tariffOverrides?.get(monthKey(month))
-  const tariff = override?.tariff ?? tariffFromRow(row)
+  const tariff = override?.tariff ?? projectedMonthTariff(tariffFromRow(row), month, heatingThreshold)
 
-  const selfConsumption = (annualConsumptionKwh / 12) * activeShare
-  const paidExport = annualPaidExport(annualProductionKwh, annualConsumptionKwh) / 12 * commercialShare
+  if (!commercialDate || month < commercialDate) {
+    const pvgisAnnual = projection?.monthlyKwh.reduce((sum, value) => sum + value, 0) ?? 0
+    const monthlyProduction = pvgisAnnual > 0 && projection
+      ? projection.monthlyKwh[month.getMonth()] * annualProductionKwh / pvgisAnnual
+      : annualProductionKwh / 12
+    const consumedDay = consumption.dayKwh / 12 * activeShare
+    const consumedNight = consumption.nightKwh / 12 * activeShare
+    const solar = projectSolarSelfConsumption(monthlyProduction * activeShare, consumedDay, consumedNight, history)
+    return moneyFromUah(avoidedImportCost(consumedDay, consumedNight, solar, tariff), currency, override?.usdRate ?? row.usdRate)
+  }
+
+  const selfConsumption = (consumption.totalKwh / 12) * activeShare
+  const paidExport = annualPaidExport(annualProductionKwh, consumption.totalKwh) / 12 * commercialShare
   const selfConsumptionDay = selfConsumption * SELF_CONSUMPTION_DAY_SHARE
   const selfConsumptionNight = selfConsumption - selfConsumptionDay
   const recovery =
@@ -255,7 +311,9 @@ function progressResult(
     roiDate,
     roiDuration: roiDate ? fullDurationBetween(launchDate, roiDate) : null,
     roiRemainingDuration: roiDate ? fullDurationBetween(today, roiDate) : null,
-    roiPhase: roiDate ? (roiDate < new Date('2030-01-01T00:00:00') ? 'commercial' : 'post-commercial') : null,
+    roiPhase: roiDate && details?.commercialStartDate && details.commercialEndDate && roiDate >= details.commercialStartDate
+      ? roiDate < details.commercialEndDate ? 'commercial' : 'post-commercial'
+      : null,
     details,
   }
 }
@@ -267,7 +325,7 @@ function annualProductionBasis(
   today: Date,
 ): CommercialRecoveryDetails['annualProduction'] {
   const pvgisAnnual = projection?.monthlyKwh.reduce((sum, value) => sum + value, 0) ?? 0
-  if (projection && pvgisAnnual > 0) {
+  if (projection) {
     const factor = normalizedProductionPerformance(rows, projection, launchDate, today)
     return {
       kwh: pvgisAnnual * (factor ?? 1),
@@ -295,8 +353,10 @@ function commercialRecoveryDetails(
   commercialStartDate: Date | undefined,
   commercialEndDate: Date,
   currency: Currency,
+  heatingThreshold: number | undefined,
+  history: readonly MonthRow[],
 ): CommercialRecoveryDetails {
-  const consumption = annualConsumptionValue(rows, consumptionBasis, currency)
+  const consumption = annualConsumptionValue(rows, consumptionBasis, currency, heatingThreshold)
   return {
     annualProduction: production,
     annualConsumption: consumption,
@@ -305,6 +365,7 @@ function commercialRecoveryDetails(
       value: annualSurplusValue(rows, production.kwh, consumption.totalKwh, currency),
     },
     ...(commercialStartDate ? { commercialStartDate, commercialEndDate } : {}),
+    ...(!commercialStartDate ? { selfConsumptionSource: projectSolarSelfConsumption(production.kwh, consumption.dayKwh, consumption.nightKwh, history).source } : {}),
   }
 }
 
@@ -331,6 +392,7 @@ function annualConsumptionValue(
   rows: readonly MonthRow[],
   basis: Pick<CommercialRecoveryDetails['annualConsumption'], 'source' | 'dayKwh' | 'nightKwh' | 'totalKwh'>,
   currency: Currency,
+  heatingThreshold?: number,
 ) {
   const monthlyDayKwh = basis.dayKwh / 12
   const monthlyNightKwh = basis.nightKwh / 12
@@ -338,12 +400,13 @@ function annualConsumptionValue(
   let nightValue = 0
 
   for (let monthIndex = 0; monthIndex < 12; monthIndex += 1) {
-    const row = tariffRowForMonthIndex(rows, monthIndex)
+    const row = rows.at(-1)
     if (!row) continue
 
-    const breakdown = importCostBreakdown(monthlyDayKwh, monthlyNightKwh, tariffFromRow(row))
-    const dayUah = breakdown.discountedDay * row.importPriceDay + breakdown.regularDay * regularImportDayPrice(tariffFromRow(row))
-    const nightUah = breakdown.discountedNight * row.importPriceNight + breakdown.regularNight * regularImportNightPrice(tariffFromRow(row))
+    const tariff = projectedMonthTariff(tariffFromRow(row), new Date(row.date.getFullYear(), monthIndex, 1), heatingThreshold)
+    const breakdown = importCostBreakdown(monthlyDayKwh, monthlyNightKwh, tariff)
+    const dayUah = breakdown.discountedDay * tariff.importDay + breakdown.regularDay * regularImportDayPrice(tariff)
+    const nightUah = breakdown.discountedNight * tariff.importNight + breakdown.regularNight * regularImportNightPrice(tariff)
     dayValue += moneyFromUah(dayUah, currency, row.usdRate)
     nightValue += moneyFromUah(nightUah, currency, row.usdRate)
   }
@@ -433,13 +496,16 @@ function annualizedAllTimeRows(
   today: Date,
   value: (row: MonthRow) => number,
 ) {
-  const activeDays = daysBetween(launchDate, today)
-  if (activeDays < 365) return undefined
+  if (daysBetween(launchDate, today) < 365) return undefined
 
-  const total = rows
-    .filter((row) => row.date >= monthStart(launchDate) && row.date <= today)
-    .reduce((sum, row) => sum + value(row), 0)
-  return total > 0 ? (total / activeDays) * 365 : undefined
+  const periodEnd = monthStart(today)
+  const activeDays = daysBetween(launchDate, periodEnd)
+  if (activeDays <= 0) return undefined
+
+  const availableRows = rows.filter((row) => row.date >= monthStart(launchDate) && row.date < periodEnd)
+  if (!availableRows.length) return undefined
+  const total = availableRows.reduce((sum, row) => sum + value(row), 0)
+  return (total / activeDays) * 365
 }
 
 function monthOverlapShare(month: Date, from: Date, to: Date) {

@@ -182,6 +182,7 @@ export interface DataState {
   readonly spendings: readonly PlantSpending[]
   readonly launchDate?: Date
   readonly commercialDate?: Date
+  readonly electricHeatingThresholdKwh?: number
   readonly projection?: ProductionProjection | null
   readonly projectionIssue?: ProjectionIssue
   readonly sheetUpdatedAt?: Date
@@ -202,6 +203,7 @@ export interface PlantComparison {
   readonly pvs: readonly PvField[]
   readonly launchDate?: Date
   readonly commercialDate?: Date
+  readonly electricHeatingThresholdKwh?: number
   readonly projection?: ProductionProjection | null
   readonly projectionIssue?: ProjectionIssue
   readonly sheetUpdatedAt?: Date

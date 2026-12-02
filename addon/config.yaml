@@ -2,7 +2,7 @@
 url: https://github.com/Firstvector/solaroid
 name: Solaroid
 slug: solaroid
-version: 0.1.29
+version: 0.1.30
 description: Push Home Assistant solar telemetry and utility meter readings to Solaroid backend.
 init: false
 arch:
