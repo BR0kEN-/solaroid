@@ -376,6 +376,8 @@ const i18n = {
     pvgisAdjustedForecast: "PVGIS-adjusted forecast",
     commercialRecoveryCalcInfo: "Forecast uses annual production, an assumed 17 MWh of annual consumption, current tariff rules, and monthly exchange rates. Before the commercial date, only self-consumption counts. During the commercial period, surplus is paid. After it ends, seasonal surplus offsets later imports within that annual consumption. Surplus has no cash payout.",
     commercialRecoveryHistoryCalcInfo: "Forecast uses annual production, annualized consumption from stored history, current tariff rules, and monthly exchange rates. Before the commercial date, only self-consumption counts. During the commercial period, surplus is paid. After it ends, seasonal surplus offsets later imports within the annual consumption. Surplus has no cash payout.",
+    nonCommercialRecoveryCalcInfo: "Forecast uses annual production, an assumed 17 MWh of annual consumption, current import prices, and monthly exchange rates. Recovery comes only from solar electricity used by the home. Export has no cash value.",
+    nonCommercialRecoveryHistoryCalcInfo: "Forecast uses annual production, annualized consumption from stored history, current import prices, and monthly exchange rates. Recovery comes only from solar electricity used by the home. Export has no cash value.",
     annualProduction: "Annual production",
     annualConsumption: "Annual consumption",
     annualSurplus: "Annual surplus",
@@ -710,6 +712,8 @@ const i18n = {
     pvgisAdjustedForecast: "прогноз з урахуванням PVGIS",
     commercialRecoveryCalcInfo: "Прогноз використовує річну генерацію, припущення про 17 МВт·г річного споживання, поточні правила тарифів і місячні курси. До комерційної дати враховується лише власне споживання. У комерційний період надлишок оплачується. Після його завершення сезонний надлишок покриває пізніший імпорт у межах цього річного споживання. Грошової виплати за надлишок немає.",
     commercialRecoveryHistoryCalcInfo: "Прогноз використовує річну генерацію, річне споживання за збереженою історією, поточні правила тарифів і місячні курси. До комерційної дати враховується лише власне споживання. У комерційний період надлишок оплачується. Після його завершення сезонний надлишок покриває пізніший імпорт у межах річного споживання. Грошової виплати за надлишок немає.",
+    nonCommercialRecoveryCalcInfo: "Прогноз використовує річну генерацію, припущення про 17 МВт·г річного споживання, поточні ціни імпорту й місячні курси. Повернення дає лише сонячна електроенергія, використана вдома. Експорт не має грошової вартості.",
+    nonCommercialRecoveryHistoryCalcInfo: "Прогноз використовує річну генерацію, річне споживання за збереженою історією, поточні ціни імпорту й місячні курси. Повернення дає лише сонячна електроенергія, використана вдома. Експорт не має грошової вартості.",
     annualProduction: "Річна генерація",
     annualConsumption: "Річне споживання",
     annualSurplus: "Річний надлишок",
@@ -2676,7 +2680,7 @@ function App({
   }, [dataState.launchDate, dataState.projection, dataState.projectionIssue, dataState.sheetUpdatedAt, forecastCoordinate, monthlyCurrency, monthlySourceRows]);
 
   const commercialEndRecovery = useMemo(() => {
-    if (!payback || !dataState.commercialDate || dataState.projectionIssue === "invalid-history") return null;
+    if (!payback || dataState.projectionIssue === "invalid-history") return null;
     const today = new Date();
     const currentMonthForecast = forecast && sameMonth(forecast.row.date, today)
       ? { date: forecast.row.date, recovery: forecast.roi }
@@ -3043,7 +3047,7 @@ function App({
         body: (
           <div className="info-stack">
             <section className="info-modal-section">
-              <p>{t.plantWorksInfo}</p>
+              {dataState.commercialDate ? <p>{t.plantWorksInfo}</p> : null}
               <ChartInspector
                 hint=""
                 selection={{
@@ -3060,26 +3064,26 @@ function App({
                         ? [<StackedDateValue date={formatLaunchDate(totals.launchDate, lang)} duration={formatCompactDateDistance(totals.launchDate, lang)} durationBold={false} />]
                         : ["-"],
                     },
-                    {
-                      label: t.commercialDate,
-                      color: colors.blue,
-                      value: dataState.commercialDate ? formatLaunchDate(dataState.commercialDate, lang) : "-",
-                      cells: dataState.commercialDate
-                        ? [<StackedDateValue date={formatLaunchDate(dataState.commercialDate, lang)} duration={formatCompactDateDistance(dataState.commercialDate, lang)} durationBold={false} />]
-                        : ["-"],
-                    },
-                    {
-                      label: t.commercialEndDate,
-                      color: colors.ink,
-                      value: formatLaunchDate(COMMERCIAL_PERIOD_END_DATE, lang),
-                      cells: [
-                        <StackedDateValue
-                          date={formatLaunchDate(COMMERCIAL_PERIOD_END_DATE, lang)}
-                          duration={formatCompactDateDistance(COMMERCIAL_PERIOD_END_DATE, lang)}
-                          durationBold={false}
-                        />,
-                      ],
-                    },
+                    ...(dataState.commercialDate ? [
+                      {
+                        label: t.commercialDate,
+                        color: colors.blue,
+                        value: formatLaunchDate(dataState.commercialDate, lang),
+                        cells: [<StackedDateValue date={formatLaunchDate(dataState.commercialDate, lang)} duration={formatCompactDateDistance(dataState.commercialDate, lang)} durationBold={false} />],
+                      },
+                      {
+                        label: t.commercialEndDate,
+                        color: colors.ink,
+                        value: formatLaunchDate(COMMERCIAL_PERIOD_END_DATE, lang),
+                        cells: [
+                          <StackedDateValue
+                            date={formatLaunchDate(COMMERCIAL_PERIOD_END_DATE, lang)}
+                            duration={formatCompactDateDistance(COMMERCIAL_PERIOD_END_DATE, lang)}
+                            durationBold={false}
+                          />,
+                        ],
+                      },
+                    ] : []),
                   ],
                 }}
               />
@@ -3172,23 +3176,29 @@ function App({
               <section className="info-modal-section">
                 <h3>{t.investmentRecoveryForecast}</h3>
                 <p>
-                  {details?.annualConsumption.source === "all-time-data"
-                    ? t.commercialRecoveryHistoryCalcInfo
-                    : t.commercialRecoveryCalcInfo}
+                  {dataState.commercialDate
+                    ? details?.annualConsumption.source === "all-time-data"
+                      ? t.commercialRecoveryHistoryCalcInfo
+                      : t.commercialRecoveryCalcInfo
+                    : details?.annualConsumption.source === "all-time-data"
+                      ? t.nonCommercialRecoveryHistoryCalcInfo
+                      : t.nonCommercialRecoveryCalcInfo}
                 </p>
-                <MathInfo
-                  rows={[
-                    {
-                      label: t.recoverableByCommercialEnd,
-                      value: (
-                        <>
-                          <FormulaResult>{formatDisplayMoney(commercialEndRecovery.recovered, currency, lang)}</FormulaResult>{" "}
-                          ({formatNumber(commercialEndRecovery.progress)}%)
-                        </>
-                      ),
-                    },
-                  ]}
-                />
+                {dataState.commercialDate ? (
+                  <MathInfo
+                    rows={[
+                      {
+                        label: t.recoverableByCommercialEnd,
+                        value: (
+                          <>
+                            <FormulaResult>{formatDisplayMoney(commercialEndRecovery.recovered, currency, lang)}</FormulaResult>{" "}
+                            ({formatNumber(commercialEndRecovery.progress)}%)
+                          </>
+                        ),
+                      },
+                    ]}
+                  />
+                ) : null}
                 {details ? (
                   <>
                     <ChartInspector
@@ -3248,27 +3258,29 @@ function App({
                         ],
                       }}
                     />
-                    <ChartInspector
-                      hint=""
-                      selection={{
-                        month: t.annualSurplus,
-                        columns: [t.value],
-                        items: [
-                          {
-                            label: t.total,
-                            color: colors.ink,
-                            value: formatKwh(details.annualSurplus.kwh, lang),
-                            cells: [formatKwh(details.annualSurplus.kwh, lang)],
-                          },
-                          {
-                            label: t.surplusValue,
-                            color: colors.green,
-                            value: formatDisplayMoney(details.annualSurplus.value, currency, lang),
-                            cells: [formatDisplayMoney(details.annualSurplus.value, currency, lang)],
-                          },
-                        ],
-                      }}
-                    />
+                    {dataState.commercialDate ? (
+                      <ChartInspector
+                        hint=""
+                        selection={{
+                          month: t.annualSurplus,
+                          columns: [t.value],
+                          items: [
+                            {
+                              label: t.total,
+                              color: colors.ink,
+                              value: formatKwh(details.annualSurplus.kwh, lang),
+                              cells: [formatKwh(details.annualSurplus.kwh, lang)],
+                            },
+                            {
+                              label: t.surplusValue,
+                              color: colors.green,
+                              value: formatDisplayMoney(details.annualSurplus.value, currency, lang),
+                              cells: [formatDisplayMoney(details.annualSurplus.value, currency, lang)],
+                            },
+                          ],
+                        }}
+                      />
+                    ) : null}
                   </>
                 ) : null}
                 <ChartInspector

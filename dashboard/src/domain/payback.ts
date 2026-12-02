@@ -42,8 +42,8 @@ export interface CommercialRecoveryDetails {
     readonly kwh: number
     readonly value: number
   }
-  readonly commercialStartDate: Date
-  readonly commercialEndDate: Date
+  readonly commercialStartDate?: Date
+  readonly commercialEndDate?: Date
 }
 
 interface CommercialMonthOverride {
@@ -118,15 +118,14 @@ export function calculateCommercialEndRecovery({
   readonly currentMonthForecast?: CurrentMonthRecoveryForecast
   readonly today?: Date
 }): CommercialEndRecoveryResult {
-  if (!commercialDate || !launchDate || endDate <= launchDate) {
+  if (!launchDate || endDate <= launchDate) {
     return progressResult(payback.recovered, payback.investment, null, launchDate ?? rows[0]?.date ?? new Date(), today, null)
   }
 
-  const commercialPeriodStart = monthStart(commercialDate)
   return projectedRecovery({
     rows,
     launchDate,
-    commercialDate: commercialPeriodStart,
+    commercialDate: commercialDate ? monthStart(commercialDate) : undefined,
     commercialEndDate: endDate,
     investment: payback.investment,
     currency,
@@ -151,7 +150,7 @@ function projectedRecovery({
 }: {
   readonly rows: readonly MonthRow[]
   readonly launchDate: Date
-  readonly commercialDate: Date
+  readonly commercialDate?: Date
   readonly commercialEndDate: Date
   readonly investment: number
   readonly currency: Currency
@@ -207,7 +206,7 @@ function projectedMonthRecovery(
   rows: readonly MonthRow[],
   month: Date,
   launchDate: Date,
-  commercialDate: Date,
+  commercialDate: Date | undefined,
   commercialEndDate: Date,
   forecastEnd: Date,
   currency: Currency,
@@ -219,13 +218,13 @@ function projectedMonthRecovery(
   const activeShare = monthOverlapShare(month, launchDate, forecastEnd)
   if (activeShare <= 0) return 0
 
-  const row = tariffRowForMonth(rows, month) ?? rowsByMonth.get(monthKey(month))
+  const commercialShare = commercialDate ? monthOverlapShare(month, commercialDate, commercialEndDate) : 0
+  const row = tariffRowForMonth(rows, month, commercialShare > 0) ?? rowsByMonth.get(monthKey(month))
   if (!row) return 0
 
   const override = tariffOverrides?.get(monthKey(month))
   const tariff = override?.tariff ?? tariffFromRow(row)
 
-  const commercialShare = monthOverlapShare(month, commercialDate, commercialEndDate)
   const selfConsumption = (annualConsumptionKwh / 12) * activeShare
   const paidExport = annualPaidExport(annualProductionKwh, annualConsumptionKwh) / 12 * commercialShare
   const selfConsumptionDay = selfConsumption * SELF_CONSUMPTION_DAY_SHARE
@@ -293,7 +292,7 @@ function commercialRecoveryDetails(
   rows: readonly MonthRow[],
   production: CommercialRecoveryDetails['annualProduction'],
   consumptionBasis: Pick<CommercialRecoveryDetails['annualConsumption'], 'source' | 'dayKwh' | 'nightKwh' | 'totalKwh'>,
-  commercialStartDate: Date,
+  commercialStartDate: Date | undefined,
   commercialEndDate: Date,
   currency: Currency,
 ): CommercialRecoveryDetails {
@@ -305,8 +304,7 @@ function commercialRecoveryDetails(
       kwh: annualPaidExport(production.kwh, consumption.totalKwh),
       value: annualSurplusValue(rows, production.kwh, consumption.totalKwh, currency),
     },
-    commercialStartDate,
-    commercialEndDate,
+    ...(commercialStartDate ? { commercialStartDate, commercialEndDate } : {}),
   }
 }
 
@@ -366,7 +364,7 @@ function annualSurplusValue(rows: readonly MonthRow[], annualProduction: number,
   let value = 0
 
   for (let monthIndex = 0; monthIndex < 12; monthIndex += 1) {
-    const row = tariffRowForMonthIndex(rows, monthIndex)
+    const row = tariffRowForMonthIndex(rows, monthIndex, true)
     if (!row) continue
 
     value += moneyFromUah(monthlySurplus * netExportPrice(tariffFromRow(row)), currency, row.usdRate)
@@ -413,18 +411,20 @@ function taxFraction(value: number) {
   return value > 1 ? value / 100 : value
 }
 
-function tariffRowForMonth(rows: readonly MonthRow[], month: Date) {
-  return [...rows]
+function tariffRowForMonth(rows: readonly MonthRow[], month: Date, requirePaidExport = false) {
+  const eligible = requirePaidExport ? rows.filter((row) => row.exportPriceDay > 0) : rows
+  return [...eligible]
     .reverse()
-    .find((row) => row.date <= month && row.exportPriceDay > 0)
-    ?? [...rows].reverse().find((row) => row.exportPriceDay > 0)
+    .find((row) => row.date <= month)
+    ?? eligible.at(-1)
 }
 
-function tariffRowForMonthIndex(rows: readonly MonthRow[], monthIndex: number) {
-  return [...rows]
+function tariffRowForMonthIndex(rows: readonly MonthRow[], monthIndex: number, requirePaidExport = false) {
+  const eligible = requirePaidExport ? rows.filter((row) => row.exportPriceDay > 0) : rows
+  return [...eligible]
     .reverse()
-    .find((row) => row.date.getMonth() === monthIndex && row.exportPriceDay > 0)
-    ?? [...rows].reverse().find((row) => row.exportPriceDay > 0)
+    .find((row) => row.date.getMonth() === monthIndex)
+    ?? eligible.at(-1)
 }
 
 function annualizedAllTimeRows(
