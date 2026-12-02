@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { configureDashboardAccess, getMonthDocumentUrl, loadDashboardData, loadPlantData, loadPlantGranularity } from "./data/supabase";
+import { useDashboardData } from "./data/use-dashboard-data";
 import { API_URL, APP_MODE, RUNTIME_ACCESS_TOKEN, SUPABASE_ANON_KEY, SUPABASE_URL } from "./config";
 import { moneyFromUah, moneyFromUsd, moneyToUah, rowRoiMoney, sumRowsFromUah, sumRowsRoiMoney, type Currency } from "./domain/money";
 import { calculateCommercialEndRecovery, calculatePayback } from "./domain/payback";
@@ -129,12 +130,6 @@ type InfoModal =
   | FinanceSummaryInfoModal
   | ChartInfoModal;
 
-interface DashboardDataState extends DataState {
-  readonly isRefreshing: boolean;
-  readonly refresh: () => Promise<LoadedData | undefined>;
-}
-
-type DashboardDataHookState = Omit<DashboardDataState, "refresh">;
 type AuthMode = "sign-in" | "sign-up" | "recover" | "reset";
 interface PortalSession {
   readonly access_token: string;
@@ -378,6 +373,8 @@ const i18n = {
     commercialRecoveryHistoryCalcInfo: "Forecast uses annual production, annualized consumption from stored history, current tariff rules, and monthly exchange rates. Before the commercial date, only self-consumption counts. During the commercial period, surplus is paid. After it ends, seasonal surplus offsets later imports within the annual consumption. Surplus has no cash payout.",
     nonCommercialRecoveryCalcInfo: "Forecast uses annual production, an assumed 17 MWh of annual consumption, current import prices, and monthly exchange rates. Recovery comes only from solar electricity used by the home. Export has no cash value.",
     nonCommercialRecoveryHistoryCalcInfo: "Forecast uses annual production, annualized consumption from stored history, current import prices, and monthly exchange rates. Recovery comes only from solar electricity used by the home. Export has no cash value.",
+    solarSelfConsumptionHistoryInfo: "Onsite solar use follows measured day/night use, bounded by each month's projected generation and household consumption. Savings are the difference between the household bill without solar and the remaining-import bill.",
+    solarSelfConsumptionUpperBoundInfo: "No usable self-consumption history yet. Forecast assumes the maximum possible onsite use, bounded by each month's generation and household consumption. Actual savings may be lower.",
     annualProduction: "Annual production",
     annualConsumption: "Annual consumption",
     annualSurplus: "Annual surplus",
@@ -714,6 +711,8 @@ const i18n = {
     commercialRecoveryHistoryCalcInfo: "Прогноз використовує річну генерацію, річне споживання за збереженою історією, поточні правила тарифів і місячні курси. До комерційної дати враховується лише власне споживання. У комерційний період надлишок оплачується. Після його завершення сезонний надлишок покриває пізніший імпорт у межах річного споживання. Грошової виплати за надлишок немає.",
     nonCommercialRecoveryCalcInfo: "Прогноз використовує річну генерацію, припущення про 17 МВт·г річного споживання, поточні ціни імпорту й місячні курси. Повернення дає лише сонячна електроенергія, використана вдома. Експорт не має грошової вартості.",
     nonCommercialRecoveryHistoryCalcInfo: "Прогноз використовує річну генерацію, річне споживання за збереженою історією, поточні ціни імпорту й місячні курси. Повернення дає лише сонячна електроенергія, використана вдома. Експорт не має грошової вартості.",
+    solarSelfConsumptionHistoryInfo: "Власне споживання сонячної енергії спирається на виміряний розподіл дня й ночі. Воно обмежене прогнозованою генерацією та споживанням дому за кожен місяць. Економія — різниця між рахунком без сонця й рахунком за залишковий імпорт.",
+    solarSelfConsumptionUpperBoundInfo: "Ще немає придатної історії власного споживання. Прогноз припускає максимально можливе використання сонячної енергії вдома, обмежене місячною генерацією та споживанням. Фактична економія може бути меншою.",
     annualProduction: "Річна генерація",
     annualConsumption: "Річне споживання",
     annualSurplus: "Річний надлишок",
@@ -1949,59 +1948,6 @@ function firstDateKey(rows: readonly MonthRow[]) {
   return rows.length ? dateKey(rows[rows.length - 1].date) : "";
 }
 
-function useDashboardData(initialData?: LoadedData): DashboardDataState {
-  const [state, setState] = useState<DashboardDataHookState>(() => ({
-    rows: initialData?.rows ?? [],
-    dailyRows: initialData?.dailyRows ?? [],
-    readablePlantIds: initialData?.readablePlantIds ?? [],
-    readablePlantScopes: initialData?.readablePlantScopes ?? {},
-    scopes: initialData?.scopes ?? [],
-    plantId: initialData?.plantId ?? "",
-    capacityKwp: initialData?.capacityKwp,
-    modules: initialData?.modules,
-    pvs: initialData?.pvs ?? [],
-    spendings: initialData?.spendings ?? [],
-    launchDate: initialData?.launchDate,
-    commercialDate: initialData?.commercialDate,
-    projection: initialData?.projection,
-    projectionIssue: initialData?.projectionIssue,
-    sheetUpdatedAt: initialData?.sheetUpdatedAt,
-    isLoading: !initialData,
-    isRefreshing: false,
-    updatedAt: new Date(),
-  }));
-
-  const refresh = async () => {
-    setState((current) => ({ ...current, isRefreshing: true }));
-    try {
-      const data: LoadedData = await loadDashboardData();
-      const refreshedAt = new Date();
-      setState({ ...data, isLoading: false, isRefreshing: false, updatedAt: refreshedAt });
-      return data;
-    } catch (error) {
-      setState((current) => ({
-        ...current,
-        isLoading: false,
-        isRefreshing: false,
-        updatedAt: new Date(),
-        error: error instanceof Error ? error.message : "Could not load Supabase data",
-      }));
-      return undefined;
-    }
-  };
-
-  useEffect(() => {
-    if (initialData) return;
-
-    void refresh();
-  }, [initialData]);
-
-  return {
-    ...state,
-    refresh,
-  };
-}
-
 interface PlantComparisonSource {
   readonly plantId: string;
   readonly rows: readonly MonthRow[];
@@ -2693,11 +2639,13 @@ function App({
       launchDate: totals.launchDate,
       endDate: COMMERCIAL_PERIOD_END_DATE,
       projection: dataState.projection,
+      tariffRows: dataState.rows,
+      electricHeatingThresholdKwh: dataState.electricHeatingThresholdKwh,
       tariffOverrides,
       currentMonthForecast,
       today,
     });
-  }, [dataState.commercialDate, dataState.projection, dataState.projectionIssue, forecast, monthlyCurrency, monthlySourceRows, payback, tariffOverrides, totals.launchDate]);
+  }, [dataState.commercialDate, dataState.electricHeatingThresholdKwh, dataState.projection, dataState.projectionIssue, dataState.rows, forecast, monthlyCurrency, monthlySourceRows, payback, tariffOverrides, totals.launchDate]);
 
   const showPlaceholders = dataState.isLoading;
   useEffect(() => {
@@ -3184,6 +3132,9 @@ function App({
                       ? t.nonCommercialRecoveryHistoryCalcInfo
                       : t.nonCommercialRecoveryCalcInfo}
                 </p>
+                {!dataState.commercialDate ? (
+                  <p>{details?.selfConsumptionSource === "history" ? t.solarSelfConsumptionHistoryInfo : t.solarSelfConsumptionUpperBoundInfo}</p>
+                ) : null}
                 {dataState.commercialDate ? (
                   <MathInfo
                     rows={[

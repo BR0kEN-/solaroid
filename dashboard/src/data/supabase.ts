@@ -1,5 +1,5 @@
 import { API_URL } from '../config'
-import { balance, consumedPrice, consumedTotal, importTotal, payment, savings } from '../domain/formulas'
+import { balance, consumedPrice, consumedTotal, electricHeatingSeasonThreshold, importTotal, payment, savings } from '../domain/formulas'
 import type { EnergySnapshot, ExportTax, GreenTariffReport, LoadedData, MonthReceipt, MonthRow, PlantComparison, PlantSpending, PlantSpendingType, ProductionProjection, ProjectionIssue, PvField, Tariff, UtilityMeterRecordDates } from '../domain/types'
 
 interface PlantRecord {
@@ -218,6 +218,7 @@ export function toLoadedPlant({
     pvs: plant.pvs ?? [],
     launchDate: parseDate(plant.launch_date),
     commercialDate,
+    electricHeatingThresholdKwh,
     projection: toProductionProjection(projection),
     projectionIssue,
     sheetUpdatedAt: latestUpdatedAt([plant.updated_at, ...months.map((row) => row.updated_at), ...days.map((row) => row.updated_at), ...tariffs.map((row) => row.updated_at)]),
@@ -379,7 +380,7 @@ function toMonthRow(
   electricHeatingThresholdKwh?: number,
   monthDailyRows?: readonly MonthRow[],
 ): MonthRow {
-  const tariff = toTariff(tariffRecord, electricHeatingSeasonThreshold(row.date, electricHeatingThresholdKwh))
+  const tariff = toTariff(tariffRecord, electricHeatingSeasonThreshold(parseDate(row.date), electricHeatingThresholdKwh))
   return toDashboardRow({
     row,
     tariff,
@@ -690,13 +691,6 @@ function distribute(values: readonly number[], targetTotal: number): readonly nu
 
   const factor = targetTotal / currentTotal
   return values.map((value) => value * factor)
-}
-
-function electricHeatingSeasonThreshold(date: string, threshold?: number) {
-  if (!threshold || threshold <= 0) return undefined
-
-  const month = Number(date.slice(5, 7))
-  return month >= 10 || month <= 4 ? threshold : undefined
 }
 
 function latestUsdRateByMonth(days: readonly DayRecord[]) {
